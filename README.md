@@ -45,7 +45,7 @@
 ### 品牌标识
 自动从 EXIF 的 `Make` / `Model` 识别 20 家：Nikon、Sony、Canon、Fujifilm、Panasonic、Leica、Hasselblad、Olympus、Pentax、Ricoh、Sigma、Xiaomi、vivo、OPPO、Huawei、Honor、Samsung、DJI、Apple 等。
 样式：**徽章**（彩色方块）/ **字标**（品牌字图）/ **红点**（Leica 可乐标）/ 自动。位置：左 / 右 / 居中。
-品牌字标图不随仓库分发，放到 `assets/logo_png/` 即可启用（命名 `品牌-b.png` / `品牌-w.png` / `品牌-badge.png`）；目录为空时自动回落为纯文字标签。
+品牌字标图内置在 `assets/logo_png/`（`品牌-b.png` 深色版 / `品牌-w.png` 浅色版 / `品牌-badge.png` 徽章图，SVG 源文件见 `assets/logo_svg/`）；某品牌缺图时自动回落为纯文字标签。
 
 ### 排版
 - **自动识别画幅**：横 / 竖 / 方（1±6%），模板可带 `fits` 自动适配；竖构图文字放不下时自动缩字号

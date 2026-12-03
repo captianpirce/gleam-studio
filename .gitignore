@@ -15,9 +15,6 @@ review/
 __pycache__/
 *.pyc
 
-# ---- 第三方品牌素材（仅本地使用，不随仓库分发）----
-assets/logo_png/
-assets/logo_svg/
 
 # ---- 本地状态与个人数据 ----
 settings.json
