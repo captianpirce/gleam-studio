@@ -1,0 +1,144 @@
+# 映框TT · Frame Studio
+
+本地相框 / EXIF 水印工作台，Windows 原生 GUI。Rust 实现，单文件分发，不联网。
+
+给照片套上「相机水印 + 留白边框」：自动读取 EXIF（机型 / 镜头 / 光圈 / 快门 / ISO / 作者 / 日期 / GPS），按模板排版成成品图，导出时可一键剥离元数据。
+
+> **开发方式**：本项目由 **AI 编程助手 DeepSeek Harness（DSH）** 协作完成 —— 架构拆解、Rust 渲染核、egui 界面、性能优化与文档均由人机协作产出；作者负责需求定义、验收与视觉方向。
+
+## 截图
+
+```
+┌ 顶栏 ── 打开文件夹 · 导出全部 · 日夜切换 ────────────────┐
+│ 模板列表   │            预览（可拖字 / 平移 / 缩放）      │  参数面板
+│ 我的模板   │                                             │  尺寸 / 标识 / 底色
+│ 内置 17    │                                             │  显示内容 / 文字覆写
+└─────────── 胶片条 ────────────────────────────────────────┘
+```
+
+## 功能
+
+### 模板（内置 17 个）
+
+| key | 名称 | 版式 | 说明 |
+|---|---|---|---|
+| `classic` | 经典白框 | mat | 四边留白 + 底栏双行（机型 / 参数）+ 品牌标识 |
+| `mat-min` | 极简细边 | mat | 单行、窄边 |
+| `mat-gallery` | 画廊厚边 | mat | 厚卡纸 + 左标识右机型 |
+| `mat-center` | 居中展览 | mat | 三行居中对齐、暖白底 |
+| `mat-right` | 德式右对齐 | mat | 右下三行右对齐 |
+| `film` | 暗房胶片 | mat | 黑底 + 浅字 |
+| `polaroid` | 拍立得 | mat | 下厚上薄大白边 |
+| `clean` | 纯净白边 | mat | 只加边、无文字 |
+| `brand-strip` | 满幅白条 | strip | 照片贴边 + 底部白条 |
+| `brand-strip-dark` | 满幅黑条 | strip | 同上，深色条 |
+| `strip-one` | 极简底条 | strip | 单行窄条 |
+| `frost` | 毛玻璃悬浮 | float | 模糊背景 + 圆角投影 + 居中堆叠 |
+| `paper` | 白底悬浮 | float | 纯白底 + 圆角投影 |
+| `brand-clear` | 底部渐变 | overlay | 渐变遮罩 + 白字 |
+| `square` | 方形 | strip | 1:1 裁切 + 白条 |
+| `portrait` | 竖版 | strip | 4:5 裁切 + 白条 |
+| `landscape` | 横幅 | strip | 3:2 裁切 + 白条 |
+
+自定义模板：在左栏卡片上右键「存为我的模板」/「重命名」/「删除」，或调好参数后点「存为我的模板」。自定义模板存 `user_templates.json`，排在内置前面。
+
+### 品牌标识
+自动从 EXIF 的 `Make` / `Model` 识别 20 家：Nikon、Sony、Canon、Fujifilm、Panasonic、Leica、Hasselblad、Olympus、Pentax、Ricoh、Sigma、Xiaomi、vivo、OPPO、Huawei、Honor、Samsung、DJI、Apple 等。
+样式：**徽章**（彩色方块）/ **字标**（品牌字图）/ **红点**（Leica 可乐标）/ 自动。位置：左 / 右 / 居中。
+品牌字标图不随仓库分发，放到 `assets/logo_png/` 即可启用（命名 `品牌-b.png` / `品牌-w.png` / `品牌-badge.png`）；目录为空时自动回落为纯文字标签。
+
+### 排版
+- **自动识别画幅**：横 / 竖 / 方（1±6%），模板可带 `fits` 自动适配；竖构图文字放不下时自动缩字号
+- **逐块排版**：机型 / 参数 / 副行 / 图标四块独立调字号（0.3–3×）与 X/Y 偏移（按画布百分比）
+- **拖动定位**：解锁「锁定排版」后，直接在预览上拖动文字块；靠近中线 ±1.2% 自动吸附并显示参考线
+- **文字覆写**：无 EXIF 的照片可手填机型 / 参数 / 作者 / 位置
+- **字体**：内置 5 款系统字体，支持 `fonts/` 目录自动加载与软件内导入 `.ttf` / `.otf`
+
+### 导出
+- 格式 **JPEG / PNG**，画质 60–100，最长边 原始 / 4096 / 2560 / 1920
+- 成品自动追加 `_framed` 后缀，同名自动编号，**永不覆盖原图**；源目录二次确认
+- 导出可选「可恢复」：内嵌原图字节（逐字节还原）或裁切索引（约 100 字节，PSNR 60 dB）
+- 导出图默认剥离 EXIF / GPS / ICC / XMP
+- 后台线程 + 进度条 + 随时取消
+
+### 交互
+| 操作 | 效果 |
+|---|---|
+| 左键拖动预览 | 平移画布（锁定排版时）/ 移动当前文字块（解锁时） |
+| 中键 / 右键拖动 | 平移画布 |
+| 滚轮 | 缩放预览（20%–400%），双击复位 |
+| `←` / `→` | 切换照片 |
+| `↑` / `↓` | 切换模板 |
+| `空格` | 按住看未加框原图 |
+| `Ctrl+O` / `Ctrl+E` | 打开文件夹 / 导出 |
+| `Ctrl+Z` / `Ctrl+Y` | 撤销 / 重做 |
+| `Ctrl+F` | 搜索模板 |
+| 双击顶栏 | 最大化 / 还原 |
+
+拖放：文件夹 / 图片 / 字体文件直接拖进窗口。
+
+### 性能
+- 预览固定 1500px 渲染；拖动 / 缩放期间降级到 720px 档 + 16ms 节流，松手 120ms 后自动补一帧高清
+- `frost` / `paper` 的底图（背景模糊 + 投影 + 圆角）按 key 缓存，拖动文字只重绘文字层
+
+## 命令行
+
+```bash
+# 列出全部模板
+yingkuang-core --list
+
+# 读一张照片的 EXIF
+yingkuang-core --dump DSC_0001.JPG
+
+# 单张：输入 输出 模板
+yingkuang-core in.jpg out.jpg --tpl classic
+
+# 批量（输出目录）
+yingkuang-core -i 输入目录 -o 输出目录 -t classic
+
+# 隐藏部分信息 / 导出并内嵌原图 / 从成品取回原图
+yingkuang-core in.jpg out.jpg --tpl frost --hide "gps,date"
+yingkuang-core in.jpg out.jpg -t paper --embed
+yingkuang-core out.jpg --restore restored.jpg
+```
+
+## 构建
+
+依赖：Rust（本项目使用 `x86_64-pc-windows-gnu` 工具链）+ MinGW-w64 GCC。
+
+```powershell
+# 工具链隔离在 toolchain\（rustup + cargo + w64devkit），镜像可用 rsproxy
+. .\toolchain\env.ps1
+
+# 渲染核 CLI
+cd rust; cargo clippy --release --all-targets; cargo build --release
+
+# GUI（eframe / egui）
+cd rust\ui; cargo build --release
+```
+
+产物：`rust\target\release\yingkuang-core.exe`、`rust\ui\target\release\yingkuang-ui.exe`。
+
+## 代码结构
+
+```
+rust/
+  src/
+    render.rs      渲染核：mat / strip / float / overlay 四种版式、品牌标识、圆角与投影、模糊
+    meta.rs        EXIF 解析：机型 / 镜头 / 光圈 / 快门 / ISO / 作者 / 日期 / GPS，格式化输出
+    embed.rs       可恢复导出：尾部索引 + 内嵌原图 / 裁切索引
+    main.rs        CLI
+  ui/
+    src/main.rs    App 状态、设置持久化、快捷键、拖放、撤销栈
+    src/cache.rs   预览 / 缩略图 / 胶片条 / float 底图缓存
+    src/export.rs  后台导出线程
+    src/theme.rs   调色板与基础控件（胶囊按钮 / 折叠卡片 / 顶栏）
+    src/util.rs    字体枚举、目录扫描、图片加载
+    src/panels/    顶栏、左栏、右栏、画布
+templates.json     内置模板定义（17 个）
+fonts/             自定义字体目录
+```
+
+## 隐私
+
+纯本地运行，不发起任何网络请求。EXIF、照片、导出结果都留在本机。

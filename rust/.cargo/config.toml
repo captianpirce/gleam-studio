@@ -1,0 +1,8 @@
+# 编译资源限制：不要把 8 核全部占满（用户要正常用电脑）
+# 想全速编译时临时：cargo build --release -j 8
+[build]
+jobs = 3
+
+[target.x86_64-pc-windows-gnu]
+# GNU 工具链默认用 gcc 链接；关掉增量可减少 IO 抖动
+rustflags = []

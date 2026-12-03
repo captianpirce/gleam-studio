@@ -1,0 +1,140 @@
+// 左栏模板卡片
+
+impl App {
+    fn ui_left(&mut self, ctx: &egui::Context, p: Pal) {
+        // ---------------- 左栏：模板卡片 ----------------
+        egui::SidePanel::left("tpl")
+            .exact_width(222.0)
+            .resizable(false)
+            .frame(egui::Frame::NONE.fill(p.bg).inner_margin(egui::Margin::symmetric(18, 12)))
+            .show(ctx, |ui| {
+                self.ensure_thumbs(ctx);
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("模板").size(10.0).color(p.mute));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let te = ui.add_sized([92.0, 18.0],
+                                     egui::TextEdit::singleline(&mut self.filter)
+                                         .hint_text("搜索").font(egui::FontId::proportional(10.0)));
+                        if self.filter_focus {
+                            te.request_focus();
+                            self.filter_focus = false;
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+                let items = self.tpl_filtered();
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 8.0;
+                    let mut shown_mine = false;
+                    for (idx, cn) in items {
+                        // 上一轮可能删掉了模板，items 里存的旧下标会越界
+                        if idx >= self.templates.len() {
+                            continue;
+                        }
+                        let is_mine_row = self.templates[idx].0.starts_with("my:");
+                        if is_mine_row && !shown_mine {
+                            shown_mine = true;
+                            ui.label(egui::RichText::new("我的模板").size(10.0).color(ACCENT));
+                        } else if !is_mine_row && shown_mine {
+                            ui.label(egui::RichText::new("内置").size(10.0).color(p.mute));
+                            shown_mine = false;
+                        }
+                        let key = self.templates[idx].0.clone();
+                        // 删除会重建 self.templates，本轮之后不能再按下标取
+                        let desc = self.templates[idx].1.desc.clone().unwrap_or_default();
+                        let selected = idx == self.tpl_idx;
+                        let (rect, resp) = ui.allocate_exact_size(
+                            egui::vec2(CARD_W, CARD_H), egui::Sense::click());
+                        if !ui.is_rect_visible(rect) { continue; }
+                        let hover = ctx.animate_bool(resp.id, resp.hovered());
+                        let bg = if selected { p.card_hi } else {
+                            let c = p.card;
+                            egui::Color32::from_rgb(
+                                (c.r() as f32 + 9.0 * hover) as u8,
+                                (c.g() as f32 + 9.0 * hover) as u8,
+                                (c.b() as f32 + 11.0 * hover) as u8)
+                        };
+                        ui.painter().rect_filled(rect, 16.0, bg);
+                        if selected {
+                            ui.painter().rect_stroke(rect, 16.0,
+                                egui::Stroke::new(1.0_f32, ACCENT), egui::StrokeKind::Inside);
+                        }
+                        // 缩略图
+                        let img_rect = egui::Rect::from_min_size(
+                            rect.min + egui::vec2(8.0, 8.0),
+                            egui::vec2(THUMB_W as f32, THUMB_H as f32));
+                        if let Some(t) = self.thumbs.get(&key) {
+                            ui.painter().image(t.id(), img_rect,
+                                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                                egui::Color32::WHITE);
+                        } else {
+                            ui.painter().rect_filled(img_rect, 8.0, p.card_hi);
+                        }
+                        // 名字
+                        ui.painter().text(rect.min + egui::vec2(11.0, CARD_H - 26.0),
+                                          egui::Align2::LEFT_TOP, &cn,
+                                          egui::FontId::proportional(12.0),
+                                          if selected { p.txt } else { p.dim });
+                        let is_user = key.starts_with("my:");
+                        if is_user {
+                            let xr = egui::Rect::from_center_size(
+                                egui::pos2(rect.right() - 16.0, rect.top() + 16.0),
+                                egui::vec2(22.0, 22.0));
+                            let del = ui.interact(xr, ui.id().with(&key),
+                                                  egui::Sense::click());
+                            let hov = del.hovered();
+                            ui.painter().circle_filled(xr.center(), 9.0,
+                                if hov { RED.gamma_multiply(0.85) } else { p.card_hi });
+                            ui.painter().text(xr.center(), egui::Align2::CENTER_CENTER, "×",
+                                egui::FontId::proportional(13.0),
+                                if hov { egui::Color32::WHITE } else { p.mute });
+                            if del.clicked() {
+                                self.delete_template(&key);
+                                continue;
+                            }
+                        }
+                        if resp.clicked() && idx != self.tpl_idx {
+                            self.tpl_idx = idx;
+                            self.sync_params_from_tpl();
+                            self.dirty = true; self.settings_dirty = true;
+                        }
+                        // 右键菜单：存为我的模板 / 重命名 / 删除
+                        let mut deleted = false;
+                        resp.context_menu(|ui| {
+                            ui.set_min_width(152.0);
+                            if ui.button("存为我的模板…").clicked() {
+                                if self.tpl_idx != idx {
+                                    self.tpl_idx = idx;
+                                    self.sync_params_from_tpl();
+                                    self.dirty = true;
+                                    self.settings_dirty = true;
+                                }
+                                self.dlg_name = self.unique_tpl_name(&format!("{} 副本", cn));
+                                self.pending_rename = None;
+                                self.dlg_save = true;
+                                ui.close_menu();
+                            }
+                            if is_user {
+                                ui.separator();
+                                if ui.button("重命名…").clicked() {
+                                    self.dlg_name = cn.clone();
+                                    self.pending_rename = Some(key.clone());
+                                    self.dlg_save = true;
+                                    ui.close_menu();
+                                }
+                                if ui.button("删除").clicked() {
+                                    self.delete_template(&key);
+                                    deleted = true;
+                                    ui.close_menu();
+                                }
+                            }
+                        });
+                        if deleted {
+                            continue;
+                        }
+                        resp.on_hover_text(desc);
+                    }
+                });
+            });
+    }
+}

@@ -1,0 +1,178 @@
+{
+ "classic": {
+  "mode": "mat",
+  "bar": 13.5,
+  "ratio": 4.0,
+  "layout": "two",
+  "logo_pos": "right",
+  "color": "255,255,255",
+  "brand": "auto",
+  "desc": "经典白框：四边白边 + 底部三行，机型 / 参数 / 镜头·作者·日期"
+ },
+ "mat-min": {
+  "mode": "mat",
+  "bar": 8.0,
+  "ratio": 2.8,
+  "layout": "one",
+  "logo_pos": "right",
+  "color": "255,255,255",
+  "brand": "auto",
+  "desc": "极简细边：细白边 + 单行小字，留白克制"
+ },
+ "mat-gallery": {
+  "mode": "mat",
+  "bar": 15.0,
+  "ratio": 6.5,
+  "layout": "two",
+  "logo_pos": "left",
+  "color": "255,255,255",
+  "brand": "auto",
+  "third": true,
+  "desc": "画廊厚边：厚白边 + 左对齐两行，像展厅装裱"
+ },
+ "mat-center": {
+  "mode": "mat",
+  "bar": 15.0,
+  "ratio": 7.0,
+  "layout": "center",
+  "logo_pos": "center",
+  "color": "250,249,246",
+  "brand": "auto",
+  "third": true,
+  "desc": "居中展览：米白厚边 + 居中堆叠文字，大留白"
+ },
+ "mat-right": {
+  "mode": "mat",
+  "bar": 12.0,
+  "ratio": 7.5,
+  "layout": "right",
+  "logo_pos": "left",
+  "color": "250,250,248",
+  "brand": "auto",
+  "third": true,
+  "desc": "德式右对齐：右下角三行右对齐，克制留白"
+ },
+ "film": {
+  "mode": "mat",
+  "bar": 11.0,
+  "ratio": 2.8,
+  "layout": "two",
+  "logo_pos": "left",
+  "color": "12,12,12",
+  "brand": "auto",
+  "desc": "暗房胶片：四周黑边 + 底部浅字，暗房冲洗味"
+ },
+ "polaroid": {
+  "mode": "mat",
+  "bar": 30.0,
+  "ratio": 4.5,
+  "layout": "center",
+  "logo_pos": "center",
+  "color": "255,255,255",
+  "brand": "auto",
+  "desc": "拍立得：底部超宽白边 + 居中署名"
+ },
+ "clean": {
+  "mode": "mat",
+  "bar": 0.0,
+  "ratio": 4.0,
+  "layout": "none",
+  "color": "255,255,255",
+  "brand": "auto",
+  "desc": "纯净白边：只留白边，不写任何文字"
+ },
+ "brand-strip": {
+  "mode": "strip",
+  "bar": 12.0,
+  "layout": "two",
+  "logo_pos": "left",
+  "color": "255,255,255",
+  "brand": "auto",
+  "third": true,
+  "desc": "满幅白条：满幅照片 + 底部白条三行，品牌标 / 机型 / 参数·时间"
+ },
+ "brand-strip-dark": {
+  "mode": "strip",
+  "bar": 12.0,
+  "layout": "two",
+  "logo_pos": "left",
+  "color": "14,14,14",
+  "brand": "auto",
+  "third": true,
+  "desc": "满幅黑条：满幅照片 + 底部深色条，浅色字"
+ },
+ "strip-one": {
+  "mode": "strip",
+  "bar": 8.5,
+  "layout": "one",
+  "logo_pos": "left",
+  "color": "255,255,255",
+  "brand": "auto",
+  "desc": "极简底条：满幅照片 + 一条细单行"
+ },
+ "frost": {
+  "mode": "float",
+  "ratio": 5.0,
+  "layout": "stack",
+  "logo_pos": "center",
+  "color": "255,255,255",
+  "brand": "auto",
+  "bg": "blur",
+  "radius": 2.1,
+  "shadow": 6.0,
+  "desc": "毛玻璃悬浮：模糊背景 + 圆角主图 + 居中文字"
+ },
+ "paper": {
+  "mode": "float",
+  "ratio": 5.0,
+  "layout": "stack",
+  "logo_pos": "center",
+  "color": "255,255,255",
+  "brand": "auto",
+  "radius": 2.1,
+  "shadow": 6.0,
+  "desc": "白底悬浮：纯白底 + 圆角投影 + 居中文字"
+ },
+ "brand-clear": {
+  "mode": "overlay",
+  "bar": 17.0,
+  "layout": "two",
+  "logo_pos": "right",
+  "color": "255,255,255",
+  "brand": "auto",
+  "desc": "底部渐变：照片满幅 + 底部渐隐白字，无边框"
+ },
+ "square": {
+  "mode": "strip",
+  "bar": 10.5,
+  "layout": "two",
+  "logo_pos": "left",
+  "color": "255,255,255",
+  "brand": "auto",
+  "shape": "1:1",
+  "fits": "square",
+  "desc": "1:1 方图：正方形裁切 + 参数条"
+ },
+ "portrait": {
+  "mode": "strip",
+  "bar": 10.5,
+  "layout": "two",
+  "logo_pos": "left",
+  "color": "255,255,255",
+  "brand": "auto",
+  "shape": "4:5",
+  "fits": "portrait",
+  "desc": "4:5 竖图：竖幅裁切 + 参数条"
+ },
+ "landscape": {
+  "mode": "strip",
+  "bar": 10.5,
+  "layout": "two",
+  "logo_pos": "left",
+  "color": "255,255,255",
+  "brand": "auto",
+  "shape": "3:2",
+  "fits": "landscape",
+  "desc": "3:2 横图：横幅裁切 + 参数条"
+ }
+}
