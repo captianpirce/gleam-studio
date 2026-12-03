@@ -119,6 +119,14 @@ cd rust\ui; cargo build --release
 
 产物：`rust\target\release\yingkuang-core.exe`、`rust\ui\target\release\yingkuang-ui.exe`。
 
+## 绿色版（免安装）
+
+`dist\映框TT-v1.0-win64.zip`（约 7.5 MB）解压到任意目录，双击 `映框TT.exe` 即可使用，不写注册表、不建系统服务、不需要管理员权限。
+
+- 40 个品牌字标与示例图已**编译进 exe**，删掉 `assets/` 目录也能正常显示
+- 配置写在 exe 同级的 `settings.json` / `user_templates.json`（便携，跟随文件夹走）
+- 自备字体丢进 exe 同级的 `fonts/`，或在软件里点「＋导入」
+
 ## 代码结构
 
 ```
@@ -127,14 +135,17 @@ rust/
     render.rs      渲染核：mat / strip / float / overlay 四种版式、品牌标识、圆角与投影、模糊
     meta.rs        EXIF 解析：机型 / 镜头 / 光圈 / 快门 / ISO / 作者 / 日期 / GPS，格式化输出
     embed.rs       可恢复导出：尾部索引 + 内嵌原图 / 裁切索引
+    embedded.rs    构建脚本生成的素材表（品牌字标 + 示例图，include_bytes! 内嵌）
     main.rs        CLI
   ui/
+    build.rs       把 assets/app.ico 编进 exe 资源（windres），设置文件图标
     src/main.rs    App 状态、设置持久化、快捷键、拖放、撤销栈
     src/cache.rs   预览 / 缩略图 / 胶片条 / float 底图缓存
     src/export.rs  后台导出线程
     src/theme.rs   调色板与基础控件（胶囊按钮 / 折叠卡片 / 顶栏）
     src/util.rs    字体枚举、目录扫描、图片加载
     src/panels/    顶栏、左栏、右栏、画布
+assets/            品牌字标（PNG + SVG 源）、示例图、应用图标
 templates.json     内置模板定义（17 个）
 fonts/             自定义字体目录
 ```

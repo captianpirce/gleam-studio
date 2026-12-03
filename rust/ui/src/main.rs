@@ -225,6 +225,9 @@ struct App {
     brand: String,
     logo_style: String,
     orient_label: String,
+    /// 原图像素尺寸（状态栏显示用，不受预览缩放影响）
+    src_w: u32,
+    src_h: u32,
     dirty: bool,
     export_job: Option<ExportJob>,
     export_done_flag: bool,
@@ -358,6 +361,8 @@ impl App {
             brand: "auto".to_string(),
             logo_style: "auto".to_string(),
             orient_label: String::new(),
+            src_w: 0,
+            src_h: 0,
             dirty: true,
             export_job: None,
             export_done_flag: false,

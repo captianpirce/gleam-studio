@@ -303,7 +303,12 @@ fn logo_base(brand: &str) -> &str {
 }
 
 fn exists(p: &str) -> bool {
-    std::path::Path::new(p).is_file()
+    if std::path::Path::new(p).is_file() {
+        return true;
+    }
+    // 文件不存在时看编译期内嵌表（单文件 exe 靠这个）
+    let name = p.rsplit(['/', '\\']).next().unwrap_or(p);
+    crate::embedded::logo(name).is_some()
 }
 
 /// 品牌徽章（官方方块）：nikon 黄底、xiaomi 橙块
@@ -347,7 +352,15 @@ fn load_trim(path: &str) -> Option<RgbaImage> {
             return Some(v.clone());
         }
     }
-    let img = image::open(path).ok()?.to_rgba8();
+    let img = match image::open(path) {
+        Ok(i) => i.to_rgba8(),
+        Err(_) => {
+            // 磁盘上没有就取内嵌副本（绿色版/单文件 exe）
+            let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+            let bytes = crate::embedded::logo(name)?;
+            image::load_from_memory(bytes).ok()?.to_rgba8()
+        }
+    };
     let mut min_x = img.width();
     let mut min_y = img.height();
     let mut max_x = 0u32;

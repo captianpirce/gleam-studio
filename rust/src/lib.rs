@@ -1,5 +1,6 @@
 //! 映框TT 渲染核（库）：EXIF + 模板 + 四种版式
 pub mod embed;
+pub mod embedded;
 pub mod meta;
 pub mod render;
 

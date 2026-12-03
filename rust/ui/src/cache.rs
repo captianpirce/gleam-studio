@@ -48,16 +48,18 @@ impl App {
         if self.thumb_for != Some(self.file_idx) {
             self.thumbs.clear();
             self.thumb_for = Some(self.file_idx);
-            let path = match self.files.get(self.file_idx) {
-                Some(p) => p.clone(),
-                None => match find_sample() {
-                    Some(p) => p,
+            let (base, thm) = match self.files.get(self.file_idx).cloned() {
+                Some(p) => match load_rgb(&p) {
+                    Some(i) => (i, self.meta_for(&p)),
+                    None => return,
+                },
+                // 没有照片时用占位样片：优先 assets/sample.jpg，其次编译期内嵌副本
+                None => match sample_rgb() {
+                    Some(i) => (i, yingkuang_core::meta::Meta::default()),
                     None => return,
                 },
             };
-            let Some(img) = load_rgb(&path) else { return };
-            let thm = self.meta_for(&path);
-            self.thumb_src = Some((fit_max(&img, 300), thm));
+            self.thumb_src = Some((fit_max(&base, 300), thm));
         }
         let Some((small, m)) = self.thumb_src.clone() else { return };
 
@@ -95,6 +97,8 @@ impl App {
                 return;
             };
             // 1500px 高清档 + 720px 交互档各缩放一次；之后每帧只 clone Arc，不再整图拷贝
+            self.src_w = full.width();
+            self.src_h = full.height();
             let big = std::sync::Arc::new(fit_max(&full, 1500));
             let quick = std::sync::Arc::new(fit_max(&full, 720));
             self.preview_src = Some((self.file_idx, big, path.to_string_lossy().to_string()));
@@ -151,7 +155,6 @@ impl App {
 
         let max = if fast { 900.0f32 } else { 1500.0f32 };
         let (w, h) = (out.width() as f32, out.height() as f32);
-        let (ow, oh) = (out.width(), out.height());
         let k = (max / w).min(max / h).min(1.0);
         // resize_fast 是双线性近似，比 imageops::resize 的 Triangle 快数倍；不超限直接 move
         let disp = if k < 1.0 {
@@ -170,9 +173,17 @@ impl App {
             "square" => "方图",
             _ => "横图",
         }.to_string();
+        // 状态栏报原图尺寸：竖图（Orientation 已转正）按转后的宽高显示
+        let (mut dw, mut dh) = (self.src_w, self.src_h);
+        if dw != 0 && dh != 0 {
+            let want_portrait = self.orient_label == "竖图";
+            if want_portrait != (dh > dw) {
+                std::mem::swap(&mut dw, &mut dh);
+            }
+        }
         self.status = format!("{}  ·  {}  ·  {}×{}",
                               path.file_name().unwrap_or_default().to_string_lossy(),
-                              self.orient_label, ow, oh);
+                              self.orient_label, dw, dh);
         self.dirty = false;
         if std::env::var("YK_PERF").is_ok() {
             if let Ok(mut f) = std::fs::OpenOptions::new()
@@ -251,4 +262,14 @@ impl App {
         }
     }
 
+}
+
+/// 占位样片：文件优先，缺文件时用内嵌字节（单文件 exe）
+fn sample_rgb() -> Option<RgbImage> {
+    if let Some(p) = find_sample() {
+        return load_rgb(&p);
+    }
+    image::load_from_memory(yingkuang_core::embedded::SAMPLE)
+        .ok()
+        .map(|i| i.to_rgb8())
 }
