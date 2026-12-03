@@ -86,7 +86,7 @@ impl App {
     fn rebuild_preview(&mut self, ctx: &egui::Context, fast: bool) {
         let perf_t0 = std::time::Instant::now();
         let Some(path) = self.files.get(self.file_idx).cloned() else { return };
-        // 只解码/缩放一次，之后复用（预览固定 1500px，与 Python 版一致）
+        // 只解码/缩放一次，之后复用（预览固定 1500px）
         let cached = matches!(&self.preview_src, Some((i, _, _)) if *i == self.file_idx);
         if !cached {
             let Some(full) = load_rgb(&path) else {

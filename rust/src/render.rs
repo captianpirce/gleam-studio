@@ -388,7 +388,7 @@ fn paste_alpha(canvas: &mut RgbImage, logo: &RgbaImage, bx: i32, by: i32) {
     }
 }
 
-/// 在 (x, y) 处画品牌标，规则对齐 Python 版：
+/// 在 (x, y) 处画品牌标：
 /// nikon → 官方黄块徽章；leica / xiaomi → 红点 + LEICA 字标；其它 → 品牌字标；无图 → 文字
 /// 选 logo 图片：返回 (图, 是否红点样式)
 fn pick_logo(ctx: &Ctx, brand: &str, white: bool, style: &str) -> (Option<RgbaImage>, bool) {
@@ -842,7 +842,7 @@ pub fn float_geom(im: &RgbImage, m: &Meta, t: &Tpl, ctx: &Ctx) -> FloatGeom {
     let pad = ((w as f32 * t.ratio / 100.0).round() as u32).max(((w.min(h) as f32) * 0.004) as u32);
     let cw = w + pad * 2;
 
-    // 与 Python 对齐：float 的字号按画布宽度算，不是短边
+    // float 的字号按画布宽度算（不是短边），竖图才不会把卡片撑高
     let fl = ((cw as f32) * 0.005).max(6.0);
     let sf = |v: Option<f32>| v.unwrap_or(1.0).clamp(0.3, 3.0);
     let fs_model = ((cw as f32) * 0.0232 * t.brand_size.unwrap_or(1.0) * sf(t.scale_model)).round().max(fl);
