@@ -80,6 +80,39 @@ bar = max( round(h * max(bar, 8) / 100), 24 )
 
 照片尺寸不变，文字直接压在渐变上，用白/浅灰三档保证可读性。
 
+### 2.5 side（侧栏留白 + 参数胶囊）
+
+```
+col = round(w * ratio / 100)          // ratio 默认 26，即侧栏占宽度百分比
+logo_pos == "right" → 栏在右侧，照片占 [0, w-col)；否则栏在左
+照片：cover 到剩余区域（resize_fast 后居中裁切）
+栏内：字标在栏高 0.30 处；胶囊从 0.42 起，每个 cap_h = short * 0.042，圆角 cap_h/2，左字右值
+底部：机型居中，位于栏高 0.86 处
+```
+
+胶囊内容来自 `cap_items()`：`f/{aperture}`、`ISO {iso}`、`S/{shutter}`；三者都为空时回落到 `sub_line()` 一行。
+
+### 2.6 corner（细白边 + 四角参数）
+
+```
+margin = round(short * ratio / 100)   // ratio 默认 3.2
+照片：cover 到 (w-2*margin, h-2*margin)，居中，四周铺白
+参数四行：focal / aperture / shutter / "ISO {iso}"
+位置：logo_pos = left-top / left-bottom / right-top / right-bottom（默认 left-bottom）
+画法：draw_outlined —— 先四向偏移 0.045*size 画深色描边，再画白字
+```
+
+### 2.7 inset（细白边 + 文字压照片底部）
+
+```
+pad = round(short * ratio / 100)      // ratio 默认 1.6，接近手机端的 1.5% 白边
+整图铺白 → 照片 cover 到内框
+文字：底部居中，压在照片上
+  show.logo  → 画品牌字标（白字描边）
+  show.model → 画机型
+  否则       → 画 m.params()
+```
+
 ## 3. 字体与字号
 
 ### 3.1 系数表
@@ -94,6 +127,9 @@ bar = max( round(h * max(bar, 8) / 100), 24 )
 | mat `one` 单行 | `short * 0.0185 * boost` | — | — | 同上 |
 | overlay | `short * 0.0235` | `short * 0.0178` | `short * 0.0150` | `short * 0.0225` |
 | float | `cw * 0.0232` | `cw * 0.0176` | `cw * 0.0142` | `cw * 0.0215` |
+| side | `short * 0.0230` | 胶囊 `cap_h * 0.42` | `short * 0.0155` | `short * 0.0230` |
+| corner | — | `short * 0.0210` | — | — |
+| inset | `short * 0.0215` | `short * 0.0175` | — | `short * 0.0240` |
 
 `boost = 1.18`，仅当 `layout = "center"`（居中展览的机型放大一档）。
 
@@ -282,7 +318,7 @@ r > 16 时：缩到 1/4 → blur(r/4) → 放大回 (cw, ch)
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `mode` | String | `mat` / `strip` / `float` / `overlay` |
+| `mode` | String | `mat` / `strip` / `float` / `overlay` / `side` / `corner` / `inset` |
 | `bar` | f32 | 底栏占短边百分比（默认 12.0） |
 | `ratio` | f32 | 留白占短边百分比（默认 4.0） |
 | `layout` | String | `two` / `one` / `right` / `center` |
@@ -301,12 +337,13 @@ r > 16 时：缩到 1/4 → blur(r/4) → 放大回 (cw, ch)
 | `scale_model/param/sub/logo` | Option\<f32\> | 字号倍率（0.3–3.0） |
 | `font` | Option\<String\> | 字体名（对应 `FONTS` 表或 `fonts/` 目录） |
 | `fits` | Option\<String\> | 建议画幅 |
+| `show` | Option\<String\> | 模板自带的显示集合，如 `"logo"` / `"params"` / `"model,logo"`；为空则用全部开关 |
 
 ### 9.2 文件
 
 | 文件 | 位置 | 内容 |
 |---|---|---|
-| `templates.json` | 项目根（`include_str!` 内嵌进二进制） | 17 个内置模板 |
+| `templates.json` | 项目根（`include_str!` 内嵌进二进制） | 25 个内置模板 |
 | `user_templates.json` | `data_dir()` | 用户模板，key 前缀 `my:` |
 | `settings.json` | `data_dir()` | GUI 状态（见 §10.1） |
 | `fonts/` | exe 同级 | 自定义字体 `.ttf` / `.otf` |
@@ -431,3 +468,9 @@ cd rust\ui;   cargo build --release
 | v1 | 渲染核 + CLI：四种版式、17 模板、可恢复导出 |
 | v2 | egui GUI：日夜主题、自由排版、自定义模板、字体导入、撤销重做 |
 | v3 | 模块拆分（theme / util / cache / export / panels）、颜色收口、预览 720/1500 双档、float 底图缓存 |
+
+### v1.1.0
+- 新增三种版式：`side`（侧栏 + 参数胶囊）、`corner`（四线参数）、`inset`（细白边 + 压字），参考手机端水印 App 的 8 组 31 套模板。
+- 新增 8 套内置模板（总数 17 → 25）：`imp-left` / `imp-right` / `imp-narrow` / `edge-brand` / `edge-param` / `corner-param` / `card-logo` / `card-param`。
+- `Tpl.show` 字段：模板可自带显示集合，CLI 与 GUI 共用同一解析（`Show::only`）。
+- 左栏按 `tpl_group()` 分组显示（我的模板 / 印象边框 / 白边边框 / 简约边框 / 卡片边框 / 经典边框）。

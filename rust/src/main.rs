@@ -260,6 +260,14 @@ fn main() {
 
     let mut show = render::Show::default();
     show.hide_from(&hide_list);
+    // 模板自带的显示集合（如 edge-param 只显示参数）；--hide 显式给出时以 --hide 为准
+    if hide_list.trim().is_empty() {
+        if let Some(csv) = tpl.show.as_deref() {
+            if !csv.trim().is_empty() {
+                show = render::Show::only(csv);
+            }
+        }
+    }
     let ctx = render::Ctx {
         show,
         bold: render::load_font("C:\\Windows\\Fonts\\msyhbd.ttc"),

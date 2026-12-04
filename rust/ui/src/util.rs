@@ -137,6 +137,25 @@ pub fn build_font_list() -> Vec<FontOpt> {
 }
 
 /// 排序权重：我的模板置顶，内置按 ORDER
+/// 左栏分组名（按 key 前缀，参考手机端的模板分类）
+pub fn tpl_group(key: &str) -> &'static str {
+    if key.starts_with("my:") {
+        "我的模板"
+    } else if key.starts_with("imp-") {
+        "印象边框"
+    } else if key.starts_with("edge-") {
+        "白边边框"
+    } else if key.starts_with("corner-") {
+        "简约边框"
+    } else if key.starts_with("card-") {
+        "卡片边框"
+    } else if key.starts_with("wm-") {
+        "水印边框"
+    } else {
+        "经典边框"
+    }
+}
+
 pub fn tpl_rank(k: &str) -> usize {
     if k.starts_with("my:") {
         0
@@ -147,6 +166,10 @@ pub fn tpl_rank(k: &str) -> usize {
 
 /// 模板显示顺序（按版式逻辑，不按字母序）
 pub const ORDER: &[&str] = &[
+    "imp-left", "imp-right", "imp-narrow",
+    "edge-brand", "edge-param",
+    "corner-param",
+    "card-logo", "card-param",
     "classic", "mat-min", "mat-gallery",
     "mat-center", "mat-right", "film",
     "polaroid", "clean", "brand-strip",

@@ -392,6 +392,30 @@ impl App {
             self.scale_param = t.scale_param.unwrap_or(1.0);
             self.scale_sub = t.scale_sub.unwrap_or(1.0);
             self.scale_logo = t.scale_logo.unwrap_or(1.0);
+            // 模板自带的建议显示项（如卡片模板只显示 logo）
+            if let Some(csv) = t.show.as_deref() {
+                if !csv.trim().is_empty() {
+                    self.show.model = false;
+                    self.show.params = false;
+                    self.show.lens = false;
+                    self.show.author = false;
+                    self.show.date = false;
+                    self.show.gps = false;
+                    self.show.logo = false;
+                    for it in csv.split([',', ' ', '|', '\u{ff0c}']) {
+                        match it.trim().to_ascii_lowercase().as_str() {
+                            "model" | "\u{673a}\u{578b}" => self.show.model = true,
+                            "params" | "param" | "\u{53c2}\u{6570}" => self.show.params = true,
+                            "lens" | "\u{955c}\u{5934}" => self.show.lens = true,
+                            "author" | "\u{4f5c}\u{8005}" => self.show.author = true,
+                            "date" | "\u{65f6}\u{95f4}" | "\u{65e5}\u{671f}" => self.show.date = true,
+                            "gps" | "\u{4f4d}\u{7f6e}" => self.show.gps = true,
+                            "logo" | "\u{6807}\u{8bc6}" => self.show.logo = true,
+                            _ => {}
+                        }
+                    }
+                }
+            }
         }
     }
 

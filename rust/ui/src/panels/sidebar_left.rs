@@ -25,19 +25,17 @@ impl App {
                 let items = self.tpl_filtered();
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 8.0;
-                    let mut shown_mine = false;
+                    let mut last_group = "";
                     for (idx, cn) in items {
                         // 上一轮可能删掉了模板，items 里存的旧下标会越界
                         if idx >= self.templates.len() {
                             continue;
                         }
-                        let is_mine_row = self.templates[idx].0.starts_with("my:");
-                        if is_mine_row && !shown_mine {
-                            shown_mine = true;
-                            ui.label(egui::RichText::new("我的模板").size(10.0).color(ACCENT));
-                        } else if !is_mine_row && shown_mine {
-                            ui.label(egui::RichText::new("内置").size(10.0).color(p.mute));
-                            shown_mine = false;
+                        let grp = tpl_group(&self.templates[idx].0);
+                        if grp != last_group {
+                            last_group = grp;
+                            let col = if grp.starts_with("我的") { ACCENT } else { p.mute };
+                            ui.label(egui::RichText::new(grp).size(10.0).color(col));
                         }
                         let key = self.templates[idx].0.clone();
                         // 删除会重建 self.templates，本轮之后不能再按下标取

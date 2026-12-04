@@ -174,5 +174,99 @@
   "shape": "3:2",
   "fits": "landscape",
   "desc": "3:2 横图：横幅裁切 + 参数条"
+ },
+ "imp-left": {
+  "mode": "side",
+  "bar": 4.0,
+  "ratio": 33.0,
+  "layout": "left",
+  "logo_pos": "left",
+  "color": "255,255,255",
+  "brand": "auto",
+  "logo_style": "word",
+  "third": false,
+  "desc": "印象左留白：左栏字标 + 参数胶囊，右侧照片"
+ },
+ "imp-right": {
+  "mode": "side",
+  "bar": 4.0,
+  "ratio": 33.0,
+  "layout": "right",
+  "logo_pos": "right",
+  "color": "255,255,255",
+  "brand": "auto",
+  "logo_style": "word",
+  "third": false,
+  "desc": "印象右留白：照片在左，右栏竖排字标与参数"
+ },
+ "imp-narrow": {
+  "mode": "side",
+  "bar": 3.0,
+  "ratio": 20.0,
+  "layout": "left",
+  "logo_pos": "left",
+  "color": "250,250,250",
+  "brand": "auto",
+  "logo_style": "word",
+  "third": false,
+  "desc": "印象经典：窄侧栏、照片占主要版面"
+ },
+ "edge-brand": {
+  "mode": "inset",
+  "ratio": 1.6,
+  "layout": "center",
+  "logo_pos": "center",
+  "color": "255,255,255",
+  "brand": "auto",
+  "logo_style": "word",
+  "third": false,
+  "show": "logo",
+  "desc": "细白边 + 底部字标（压照片）"
+ },
+ "edge-param": {
+  "mode": "inset",
+  "ratio": 1.6,
+  "layout": "center",
+  "logo_pos": "center",
+  "color": "255,255,255",
+  "brand": "auto",
+  "third": false,
+  "show": "params",
+  "desc": "细白边 + 底部参数（压照片）"
+ },
+ "corner-param": {
+  "mode": "corner",
+  "ratio": 0.0,
+  "layout": "bl",
+  "logo_pos": "left",
+  "color": "255,255,255",
+  "brand": "auto",
+  "third": false,
+  "show": "params",
+  "desc": "简约四角：四行参数白字压在照片左下"
+ },
+ "card-logo": {
+  "mode": "strip",
+  "bar": 9.5,
+  "ratio": 0.0,
+  "layout": "center",
+  "logo_pos": "center",
+  "color": "255,255,255",
+  "brand": "auto",
+  "third": false,
+  "show": "model,logo",
+  "desc": "卡片底条：机型 + 居中标识"
+ },
+ "card-param": {
+  "mode": "strip",
+  "bar": 9.5,
+  "ratio": 0.0,
+  "layout": "one",
+  "logo_pos": "center",
+  "color": "255,255,255",
+  "brand": "auto",
+  "third": false,
+  "show": "params",
+  "desc": "卡片底条：仅居中一行参数"
  }
 }
