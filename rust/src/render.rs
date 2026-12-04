@@ -834,7 +834,8 @@ fn fill_round(canvas: &mut RgbImage, x0: i32, y0: i32, w: u32, h: u32, r: u32, c
     }
 }
 
-/// 带描边的文字：八个方向先画深色底，再画亮色面（压在照片上时保证可读）
+/// 带描边的文字：四个方向先画深色底，再画亮色面（压在照片上时保证可读）
+#[allow(clippy::too_many_arguments)]
 fn draw_outlined(canvas: &mut RgbImage, font: &FontArc, size: f32, x: f32, y: f32,
                  text: &str, fill: [u8; 3], stroke: [u8; 3]) {
     if text.is_empty() {
@@ -904,7 +905,7 @@ fn render_side(im: &RgbImage, m: &Meta, t: &Tpl, ctx: &Ctx) -> RgbImage {
     if ctx.show.logo && brand != "unknown" {
         let lh = (short * 0.050).round().max(fl);
         let lw0 = logo_width(ctx, &brand, lh, &logo_style, white);
-        let scale = if lw0 > 1.0 { (col_w * 0.66 / lw0).min(1.8).max(0.5) } else { 1.0 };
+        let scale = if lw0 > 1.0 { (col_w * 0.66 / lw0).clamp(0.5, 1.8) } else { 1.0 };
         let lh2 = lh * scale;
         let lw2 = lw0 * scale;
         draw_logo(&mut canvas, ctx, &brand, cx - lw2 / 2.0, ly, lh2, "left", white, &logo_style);
