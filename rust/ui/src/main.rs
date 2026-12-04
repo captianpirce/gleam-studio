@@ -392,6 +392,14 @@ impl App {
             self.scale_param = t.scale_param.unwrap_or(1.0);
             self.scale_sub = t.scale_sub.unwrap_or(1.0);
             self.scale_logo = t.scale_logo.unwrap_or(1.0);
+            // 无 show 字段的模板 = 全部显示；有 show 时按模板收敛
+            self.show.model = true;
+            self.show.params = true;
+            self.show.lens = true;
+            self.show.author = true;
+            self.show.date = true;
+            self.show.gps = true;
+            self.show.logo = true;
             // 模板自带的建议显示项（如卡片模板只显示 logo）
             if let Some(csv) = t.show.as_deref() {
                 if !csv.trim().is_empty() {

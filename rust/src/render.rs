@@ -913,7 +913,7 @@ fn render_side(im: &RgbImage, m: &Meta, t: &Tpl, ctx: &Ctx) -> RgbImage {
 
     if ctx.show.params {
         let items = cap_items(m);
-        let cap_h = (short * 0.042).round().max(12.0);
+        let cap_h = (short * 0.046).round().max(12.0);
         if items.is_empty() {
             // 无曝光参数时回落到一行文字（作者 / 日期 / 位置）
             let txt = sub_line(m, &ctx.show);
@@ -925,11 +925,11 @@ fn render_side(im: &RgbImage, m: &Meta, t: &Tpl, ctx: &Ctx) -> RgbImage {
                      if dark { [206, 206, 210] } else { [106, 106, 110] });
             }
         }
-        let cap_w = (col_w * 0.60).round().max(40.0);
+        let cap_w = (col_w * 0.70).round().max(40.0);
         let gap = cap_h * 0.62;
         let cap_bg = if dark { [62, 62, 66] } else { [243, 243, 245] };
         let cap_tx = if dark { [224, 224, 228] } else { [58, 58, 62] };
-        let fs_cap = (cap_h * 0.40).max(fl);
+        let fs_cap = (cap_h * 0.52).max(fl);
         for (icon, val) in items.iter() {
             let bx = cx - cap_w / 2.0;
             if ly + cap_h > ch as f32 - pad as f32 {
@@ -946,7 +946,7 @@ fn render_side(im: &RgbImage, m: &Meta, t: &Tpl, ctx: &Ctx) -> RgbImage {
     }
 
     if ctx.show.model && !m.model_short().is_empty() {
-        let fs = (short * 0.0130).max(fl);
+        let fs = (short * 0.0180).max(fl);
         let txt = truncate_to(reg, fs, &m.model_short(), col_w);
         let tw = text_w(reg, fs, &txt);
         let ty = (ch - pad) as f32 - fs * 2.0;
@@ -969,7 +969,7 @@ fn render_corner(im: &RgbImage, m: &Meta, t: &Tpl, ctx: &Ctx) -> RgbImage {
     };
     let reg = ctx.reg.as_ref().unwrap_or(bold);
     let fl = (short * 0.005).max(6.0);
-    let fs = (short * 0.030 * t.brand_size.unwrap_or(1.0) * t.scale_param.unwrap_or(1.0))
+    let fs = (short * 0.038 * t.brand_size.unwrap_or(1.0) * t.scale_param.unwrap_or(1.0))
         .round()
         .max(fl);
 
@@ -1020,7 +1020,7 @@ fn render_inset(im: &RgbImage, m: &Meta, t: &Tpl, ctx: &Ctx) -> RgbImage {
     };
     let reg = ctx.reg.as_ref().unwrap_or(bold);
     let fl = (short * 0.005).max(6.0);
-    let fs = (short * 0.0175).round().max(fl);
+    let fs = (short * 0.0230).round().max(fl);
     let brand = brand_of(m, t);
     let y = pad as f32 + h as f32 - fs * 3.0;
 
