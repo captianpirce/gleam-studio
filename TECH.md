@@ -343,7 +343,7 @@ r > 16 时：缩到 1/4 → blur(r/4) → 放大回 (cw, ch)
 
 | 文件 | 位置 | 内容 |
 |---|---|---|
-| `templates.json` | 项目根（`include_str!` 内嵌进二进制） | 25 个内置模板 |
+| `templates.json` | 项目根（`include_str!` 内嵌进二进制） | 43 个内置模板（经典 17 + 表情/白边/四角/卡片/水印/签名/留白 26） |
 | `user_templates.json` | `data_dir()` | 用户模板，key 前缀 `my:` |
 | `settings.json` | `data_dir()` | GUI 状态（见 §10.1） |
 | `fonts/` | exe 同级 | 自定义字体 `.ttf` / `.otf` |

@@ -151,6 +151,10 @@ pub fn tpl_group(key: &str) -> &'static str {
         "卡片边框"
     } else if key.starts_with("wm-") {
         "水印边框"
+    } else if key.starts_with("sig-") {
+        "签名边框"
+    } else if key.starts_with("ratio-") {
+        "留白边框"
     } else {
         "经典边框"
     }
@@ -166,16 +170,17 @@ pub fn tpl_rank(k: &str) -> usize {
 
 /// 模板显示顺序（按版式逻辑，不按字母序）
 pub const ORDER: &[&str] = &[
-    "imp-left", "imp-right", "imp-narrow",
-    "edge-brand", "edge-param",
-    "corner-param",
-    "card-logo", "card-param",
-    "classic", "mat-min", "mat-gallery",
-    "mat-center", "mat-right", "film",
-    "polaroid", "clean", "brand-strip",
-    "brand-strip-dark", "strip-one", "frost",
-    "paper", "brand-clear", "square",
-    "portrait", "landscape",
+    "imp-left", "imp-right", "imp-narrow", "imp-dark",
+    "imp-wide", "edge-brand", "edge-param", "edge-both",
+    "edge-none", "corner-param", "corner-tl", "corner-tr",
+    "corner-br", "card-logo", "card-param", "card-both",
+    "card-plain", "wm-left", "wm-right", "wm-dark",
+    "wm-thin", "sig-brand", "sig-param", "sig-plain",
+    "ratio-blur", "ratio-min", "classic", "mat-min",
+    "mat-gallery", "mat-center", "mat-right", "film",
+    "polaroid", "clean", "brand-strip", "brand-strip-dark",
+    "strip-one", "frost", "paper", "brand-clear",
+    "square", "portrait", "landscape",
 ];
 
 pub const BRANDS: &[(&str, &str)] = &[
