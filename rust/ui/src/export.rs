@@ -14,8 +14,9 @@ fn uniq_out(dir: &std::path::Path, base: &str, ext: &str) -> std::path::PathBuf 
     dir.join(format!("{}-{}.{}", base, std::process::id(), ext))
 }
 
-/// 按导出设置编码：可选最长边缩放 + JPG/PNG
-fn encode_out(img: &RgbImage, fmt: &str, q: u8, max_side: u32) -> Vec<u8> {
+/// 按导出设置编码：可选最长边缩放 + JPG/PNG；
+/// 并把原图 EXIF 完整写回成品（方向置 1、尺寸按成品修正）
+fn encode_out(img: &RgbImage, fmt: &str, q: u8, max_side: u32, src_path: &std::path::Path) -> Vec<u8> {
     let long = img.width().max(img.height());
     let scaled: Option<RgbImage> = if max_side > 0 && long > max_side {
         let k = max_side as f32 / long as f32;
@@ -26,9 +27,9 @@ fn encode_out(img: &RgbImage, fmt: &str, q: u8, max_side: u32) -> Vec<u8> {
         None
     };
     let src = scaled.as_ref().unwrap_or(img);
+    let mut buf: Vec<u8> = Vec::new();
     if fmt == "png" {
         use image::ImageEncoder;
-        let mut buf: Vec<u8> = Vec::new();
         let enc = image::codecs::png::PngEncoder::new_with_quality(
             &mut buf,
             image::codecs::png::CompressionType::Default,
@@ -36,14 +37,15 @@ fn encode_out(img: &RgbImage, fmt: &str, q: u8, max_side: u32) -> Vec<u8> {
         );
         let _ = enc.write_image(src.as_raw(), src.width(), src.height(),
                                 image::ExtendedColorType::Rgb8);
-        buf
     } else {
         use image::codecs::jpeg::JpegEncoder;
-        let mut buf: Vec<u8> = Vec::new();
         let mut enc = JpegEncoder::new_with_quality(&mut buf, q);
         let _ = enc.encode_image(src);
-        buf
     }
+    if let Some(tiff) = exif_write::read_exif(src_path) {
+        buf = exif_write::attach(buf, &tiff, fmt);
+    }
+    buf
 }
 
 
@@ -83,8 +85,12 @@ impl App {
                 if let Ok(dynimg) = image::load_from_memory(&data[..jlen]) {
                     let img = dynimg.to_rgb8();
                     let restored = embed::crop_original(&img, &idx);
-                    if std::fs::write(out.join(format!("{}_cropped.jpg", stem)),
-                                      jpeg_bytes(&restored)).is_ok() {
+                    let mut bytes = jpeg_bytes(&restored);
+                    // 成品里带着原图 EXIF，还原时一并带回去
+                    if let Some(tiff) = exif_write::extract_exif(&data[..jlen]) {
+                        bytes = exif_write::attach(bytes, &tiff, "jpg");
+                    }
+                    if std::fs::write(out.join(format!("{}_cropped.jpg", stem)), bytes).is_ok() {
                         n += 1;
                     }
                 }
@@ -167,7 +173,7 @@ impl App {
                         2 => {
                             let orig = std::fs::read(f).unwrap_or_default();
                             let ext = f.extension().and_then(|s| s.to_str()).unwrap_or("jpg");
-                            embed::embed(&encode_out(&out, &out_fmt, quality, max_side),
+                            embed::embed(&encode_out(&out, &out_fmt, quality, max_side, f),
                                          &orig, &tpl_name, ext)
                         }
                         1 => {
@@ -179,12 +185,12 @@ impl App {
                                     ox: info.ox, oy: info.oy, ow: info.orig_w, oh: info.orig_h,
                                     cw: info.canvas_w, ch: info.canvas_h,
                                 };
-                                embed::write_crop(&encode_out(&out, &out_fmt, quality, max_side), &idx)
+                                embed::write_crop(&encode_out(&out, &out_fmt, quality, max_side, f), &idx)
                             } else {
-                                encode_out(&out, &out_fmt, quality, max_side)
+                                encode_out(&out, &out_fmt, quality, max_side, f)
                             }
                         }
-                        _ => encode_out(&out, &out_fmt, quality, max_side),
+                        _ => encode_out(&out, &out_fmt, quality, max_side, f),
                     };
                     std::fs::write(&dst, bytes).map_err(|e| e.to_string())
                 })();

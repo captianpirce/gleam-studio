@@ -174,7 +174,7 @@ cd rust\ui; cargo build --release
 
 ## 绿色版（免安装）
 
-`dist\映框TT-v1.3.0-win64.zip`（约 7.5 MB）解压到任意目录，双击 `映框TT.exe` 即可使用，不写注册表、不建系统服务、不需要管理员权限。
+`dist\映框TT-v1.3.1-win64.zip`（约 7.5 MB）解压到任意目录，双击 `映框TT.exe` 即可使用，不写注册表、不建系统服务、不需要管理员权限。
 
 - 40 个品牌字标与示例图已**编译进 exe**，删掉 `assets/` 目录也能正常显示
 - 配置写在 exe 同级的 `settings.json` / `user_templates.json`（便携，跟随文件夹走）

@@ -12,7 +12,6 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::process::exit;
 
-use image::codecs::jpeg::JpegEncoder;
 use image::{ImageReader, RgbImage};
 use rayon::prelude::*;
 
@@ -71,21 +70,20 @@ fn find_logo_dir() -> String {
     "assets/logo_png".to_string()
 }
 
-fn jpeg_bytes(img: &RgbImage) -> Vec<u8> {
+fn jpeg_bytes(img: &RgbImage, exif_src: &Path) -> Vec<u8> {
     use image::codecs::jpeg::JpegEncoder;
     let mut buf: Vec<u8> = Vec::new();
     let mut enc = JpegEncoder::new_with_quality(&mut buf, 95);
     let _ = enc.encode_image(img);
+    // 把原图 EXIF 写回成品（方向置 1、尺寸按成品修正）
+    if let Some(tiff) = yingkuang_core::exif_write::read_exif(exif_src) {
+        buf = yingkuang_core::exif_write::attach(buf, &tiff, "jpg");
+    }
     buf
 }
 
-fn save_jpeg(img: &RgbImage, dst: &Path) -> std::io::Result<()> {
-    let file = std::fs::File::create(dst)?;
-    let mut w = std::io::BufWriter::new(file);
-    let mut enc = JpegEncoder::new_with_quality(&mut w, 95);
-    enc.encode_image(img)
-        .map_err(|e| std::io::Error::other(e.to_string()))?;
-    Ok(())
+fn save_jpeg(img: &RgbImage, dst: &Path, exif_src: &Path) -> std::io::Result<()> {
+    std::fs::write(dst, jpeg_bytes(img, exif_src))
 }
 
 fn main() {
@@ -154,7 +152,8 @@ fn main() {
                                         let dir = src.parent().map(|d| d.to_path_buf())
                                             .unwrap_or_else(|| PathBuf::from("."));
                                         let dst = dir.join(format!("{}_restored.jpg", stem));
-                                        let bytes = jpeg_bytes(&out);
+                                        // 成品里带着原图 EXIF，jpeg_bytes 会从 src 一并带回
+                                        let bytes = jpeg_bytes(&out, &src);
                                         if std::fs::write(&dst, &bytes).is_ok() {
                                             println!("按裁切索引还原：{}x{}（模板 {}，PSNR≈61dB）→ {:?}",
                                                      out.width(), out.height(), idx.tpl, dst);
@@ -314,7 +313,7 @@ fn main() {
                 let res = if want_embed {
                     let orig = std::fs::read(f).unwrap_or_default();
                     let ext = f.extension().and_then(|s| s.to_str()).unwrap_or("jpg");
-                    let bytes = embed::embed(&jpeg_bytes(&out_img), &orig, &tpl_name, ext);
+                    let bytes = embed::embed(&jpeg_bytes(&out_img, f), &orig, &tpl_name, ext);
                     std::fs::write(&dst, bytes)
                 } else if want_crop {
                     let info = render::layout_info(&img, &tpl);
@@ -324,13 +323,13 @@ fn main() {
                             ox: info.ox, oy: info.oy, ow: info.orig_w, oh: info.orig_h,
                             cw: info.canvas_w, ch: info.canvas_h,
                         };
-                        let bytes = embed::write_crop(&jpeg_bytes(&out_img), &idx);
+                        let bytes = embed::write_crop(&jpeg_bytes(&out_img, f), &idx);
                         std::fs::write(&dst, bytes)
                     } else {
-                        save_jpeg(&out_img, &dst)
+                        save_jpeg(&out_img, &dst, f)
                     }
                 } else {
-                    save_jpeg(&out_img, &dst)
+                    save_jpeg(&out_img, &dst, f)
                 };
                 match res {
                     Ok(_) => (true, String::new()),
@@ -380,7 +379,7 @@ fn main() {
                 ox: info.ox, oy: info.oy, ow: info.orig_w, oh: info.orig_h,
                 cw: info.canvas_w, ch: info.canvas_h,
             };
-            let bytes = embed::write_crop(&jpeg_bytes(&out), &idx);
+            let bytes = embed::write_crop(&jpeg_bytes(&out, src), &idx);
             if let Err(e) = std::fs::write(&dst, &bytes) {
                 eprintln!("保存失败: {}", e);
                 exit(1);
@@ -391,13 +390,13 @@ fn main() {
     }
     if want_embed {
         let orig = std::fs::read(src).unwrap_or_default();
-        let bytes = embed::embed(&jpeg_bytes(&out), &orig, &tpl_name, ext);
+        let bytes = embed::embed(&jpeg_bytes(&out, src), &orig, &tpl_name, ext);
         if let Err(e) = std::fs::write(&dst, &bytes) {
             eprintln!("保存失败: {}", e);
             exit(1);
         }
         println!("已内嵌原图（{} bytes），可用 --restore 还原", orig.len());
-    } else if let Err(e) = save_jpeg(&out, &dst) {
+    } else if let Err(e) = save_jpeg(&out, &dst, src) {
         eprintln!("保存失败: {}", e);
         exit(1);
     }

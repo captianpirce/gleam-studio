@@ -1,16 +1,16 @@
 {
   "dark": false,
-  "restore_mode": 2,
-  "edit_target": 1,
+  "restore_mode": 1,
+  "edit_target": 3,
   "font_name": "微软雅黑",
   "show": [
     true,
     true,
     true,
-    false,
-    false,
-    false,
-    false
+    true,
+    true,
+    true,
+    true
   ],
   "off_model": [
     0.0,
@@ -26,31 +26,31 @@
   ],
   "off_logo": [
     0.0,
-    0.0
+    2.0
   ],
   "scale_model": 1.0,
   "scale_param": 1.0,
   "scale_sub": 1.0,
-  "scale_logo": 1.0,
-  "last_dir": "C:\\Users\\captianpirce\\Desktop",
-  "tpl": "poster-weekly",
+  "scale_logo": 2.2,
+  "last_dir": "D:\\BaiduNetdiskDownload\\压缩图片\\2026-8",
+  "tpl": "my:德式左对齐 改",
   "out_format": "jpg",
-  "quality": 95,
+  "quality": 100,
   "max_side": 0,
   "ov_model": "",
   "ov_params": "",
   "ov_artist": "",
   "ov_gps": "",
   "lock_layout": false,
-  "bar": 10.0,
-  "ratio": 4.0,
-  "radius": 1.5,
+  "bar": 12.0,
+  "ratio": 7.5,
+  "radius": 0.0,
   "color": [
     250,
-    249,
-    246
+    250,
+    248
   ],
-  "logo_pos": "center",
+  "logo_pos": "right",
   "brand": "auto",
-  "logo_style": "word"
+  "logo_style": "auto"
 }

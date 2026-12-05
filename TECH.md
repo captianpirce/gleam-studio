@@ -23,6 +23,7 @@
 |---|---|---|
 | `rust/src/render.rs` | ~1070 | 四种版式、字号、对齐、品牌标识、圆角/投影/模糊、模板读写 |
 | `rust/src/meta.rs` | ~230 | EXIF → `Meta`，格式化机型/参数/位置 |
+| `rust/src/exif_write.rs` | ~230 | 导出时把原图 EXIF 写回成品（方向/尺寸修正） |
 | `rust/src/embed.rs` | ~180 | 可恢复导出（内嵌原图 / 裁切索引） |
 | `rust/src/main.rs` | ~330 | CLI |
 | `rust/ui/src/main.rs` | ~1000 | App 状态、设置持久化、快捷键、拖放、撤销栈 |
@@ -317,6 +318,16 @@ r > 16 时：缩到 1/4 → blur(r/4) → 放大回 (cw, ch)
 
 `exif_orientation(path)` 读 `Orientation`（1–8），UI 与 CLI 的 `load_rgb` 都按 fliph / rotate180 / flipv / rotate90 / rotate270 组合旋转，再进入渲染。
 
+### 7.6 EXIF 回写
+
+导出时 `exif_write` 把原图的整个 EXIF TIFF 块原样搬进成品（相机 / 镜头 / 曝光 / ISO / 日期 / GPS / MakerNote / 缩略图都保留），只做一处修正：
+
+- `Orientation` 置 1：像素在解码阶段已经转正，保留原值会导致看图软件二次旋转。
+
+像素尺寸（IFD0 `ImageWidth/ImageLength`、Exif `PixelXDimension/YDimension`）保持原图数值，不随成品画布修改。
+
+JPEG 在 SOI 后插入 `APP1 "Exif\0\0"` 段；PNG 在 IHDR 后插入 `eXIf` 块（含 CRC32）。文件先读前 512KB 找元数据，找不到再回退整文件，避免批量导出多一次完整 IO。可恢复导出还原裁切图时，EXIF 也会一并带回。
+
 ## 8. 可恢复导出
 
 成品文件尾部追加一段索引，格式：
@@ -515,6 +526,11 @@ cd rust\ui;   cargo build --release
 - **自定义能力全覆盖**：`off_*` / `scale_*` / `show` 七项 / `ov_*` 在全部 10 种模式生效（含 side / corner / inset）；`caps_of()` 按模板置灰不生效的控件；`ratio` 滑条上限按版式给（side、poster split 为 45%）。
 - **修复**：启动按选中模板同步参数；缩略图套用模板 `show`；导出「裁切 + 最长边缩放」不再写坏还原索引；`Show::to_csv()` 全关写 `"none"`；`Tpl.font` 不再写入（渲染层从不读取）。
 - **持久化**：尺寸 / 配色 / 标识位置（`bar`/`ratio`/`radius`/`color`/`logo_pos`/`brand`/`logo_style`）跨次启动恢复，旧设置文件缺字段时跳过。
+
+### v1.3.1
+- **修复导出丢元数据**：成品图写回原图完整 EXIF（相机 / 镜头 / 曝光 / ISO / 日期 / GPS / MakerNote / 缩略图），Windows 属性面板与 exiftool 可完整读取。
+- 方向 `Orientation` 自动置 1（像素已转正）；其余 EXIF 字段（含像素尺寸）保持原图数值。
+- JPEG 写 APP1、PNG 写 eXIf；裁切还原图同样带 EXIF；CLI 与 GUI 共用同一实现。
 
 ## 16. 功能模块与参数生效
 

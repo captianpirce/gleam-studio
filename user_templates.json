@@ -1,4 +1,54 @@
 {
+  "my:德式左对齐 改": {
+    "mode": "mat",
+    "bar": 12.0,
+    "ratio": 7.5,
+    "layout": "two",
+    "logo_pos": "right",
+    "color": "250,250,248",
+    "brand": "auto",
+    "brand_size": null,
+    "logo_style": "auto",
+    "shape": null,
+    "bg": null,
+    "radius": 0.0,
+    "shadow": null,
+    "third": true,
+    "desc": "我的模板 · 德式左对齐 改",
+    "off_model": [
+      0.0,
+      0.0
+    ],
+    "off_param": [
+      0.0,
+      0.0
+    ],
+    "off_sub": [
+      0.0,
+      0.0
+    ],
+    "off_logo": [
+      0.0,
+      2.0
+    ],
+    "scale_model": 1.0,
+    "scale_param": 1.0,
+    "scale_sub": 1.0,
+    "scale_logo": 2.2,
+    "font": null,
+    "fits": null,
+    "show": null,
+    "palette_n": null,
+    "palette_shape": null,
+    "palette_label": null,
+    "poster_bg": null,
+    "poster_color2": null,
+    "poster_layout": null,
+    "poster_title": null,
+    "poster_subtitle": null,
+    "poster_footer": null,
+    "poster_deco": null
+  },
   "my:我的白条": {
     "mode": "strip",
     "bar": 15.0,
@@ -24,7 +74,18 @@
     "scale_sub": null,
     "scale_logo": null,
     "font": null,
-    "fits": null
+    "fits": null,
+    "show": null,
+    "palette_n": null,
+    "palette_shape": null,
+    "palette_label": null,
+    "poster_bg": null,
+    "poster_color2": null,
+    "poster_layout": null,
+    "poster_title": null,
+    "poster_subtitle": null,
+    "poster_footer": null,
+    "poster_deco": null
   },
   "my:拍立得-改 2": {
     "mode": "mat",
@@ -63,7 +124,18 @@
     "scale_sub": 1.0,
     "scale_logo": 1.0,
     "font": "微软雅黑",
-    "fits": null
+    "fits": null,
+    "show": null,
+    "palette_n": null,
+    "palette_shape": null,
+    "palette_label": null,
+    "poster_bg": null,
+    "poster_color2": null,
+    "poster_layout": null,
+    "poster_title": null,
+    "poster_subtitle": null,
+    "poster_footer": null,
+    "poster_deco": null
   },
   "my:深色卡片": {
     "mode": "mat",
@@ -90,6 +162,17 @@
     "scale_sub": null,
     "scale_logo": null,
     "font": null,
-    "fits": null
+    "fits": null,
+    "show": null,
+    "palette_n": null,
+    "palette_shape": null,
+    "palette_label": null,
+    "poster_bg": null,
+    "poster_color2": null,
+    "poster_layout": null,
+    "poster_title": null,
+    "poster_subtitle": null,
+    "poster_footer": null,
+    "poster_deco": null
   }
 }

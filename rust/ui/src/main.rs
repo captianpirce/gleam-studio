@@ -11,7 +11,7 @@ mod theme;
 mod util;
 
 use image::RgbImage;
-use yingkuang_core::{embed, meta, render};
+use yingkuang_core::{embed, exif_write, meta, render};
 
 use theme::{
     chip_btn, group, hdr, pal, pill, win_btn, Pal, ACCENT, ON_ACCENT, BG, CARD, CARD_H, CARD_W, RED, SURFACE, THUMB_H,
