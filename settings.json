@@ -1,0 +1,56 @@
+{
+  "dark": false,
+  "restore_mode": 2,
+  "edit_target": 1,
+  "font_name": "微软雅黑",
+  "show": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+  ],
+  "off_model": [
+    0.0,
+    0.0
+  ],
+  "off_param": [
+    0.0,
+    0.0
+  ],
+  "off_sub": [
+    0.0,
+    0.0
+  ],
+  "off_logo": [
+    0.0,
+    0.0
+  ],
+  "scale_model": 1.0,
+  "scale_param": 1.0,
+  "scale_sub": 1.0,
+  "scale_logo": 1.0,
+  "last_dir": "C:\\Users\\captianpirce\\Desktop",
+  "tpl": "poster-weekly",
+  "out_format": "jpg",
+  "quality": 95,
+  "max_side": 0,
+  "ov_model": "",
+  "ov_params": "",
+  "ov_artist": "",
+  "ov_gps": "",
+  "lock_layout": false,
+  "bar": 10.0,
+  "ratio": 4.0,
+  "radius": 1.5,
+  "color": [
+    250,
+    249,
+    246
+  ],
+  "logo_pos": "center",
+  "brand": "auto",
+  "logo_style": "word"
+}
