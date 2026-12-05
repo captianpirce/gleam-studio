@@ -83,35 +83,58 @@ bar = max( round(h * max(bar, 8) / 100), 24 )
 ### 2.5 side（侧栏留白 + 参数胶囊）
 
 ```
-col = round(w * ratio / 100)          // ratio 默认 26，即侧栏占宽度百分比
-logo_pos == "right" → 栏在右侧，照片占 [0, w-col)；否则栏在左
-照片：cover 到剩余区域（resize_fast 后居中裁切）
-栏内：字标在栏高 0.30 处；胶囊从 0.42 起，每个 cap_h = short * 0.042，圆角 cap_h/2，左字右值
-底部：机型居中，位于栏高 0.86 处
+pad = round(short * bar / 100)        // bar = 照片四周留白
+col = round(w * ratio / 100)          // ratio = 侧栏宽度占比（右栏滑条上限 45%）
+layout == "right" → 栏在右，照片占 [0, w)；否则栏在左（logo_pos 不参与）
+栏内自上而下：图标 → 参数胶囊 → 副行（镜头/作者/日期/位置）→ 底部机型
+每个元素都吃 off_*（拖动）与 scale_*（字号 / 图标倍率）
+胶囊：cap_h = short * 0.046 * scale_param，圆角 cap_h*0.30，左图标右值
 ```
 
-胶囊内容来自 `cap_items()`：`f/{aperture}`、`ISO {iso}`、`S/{shutter}`；三者都为空时回落到 `sub_line()` 一行。
+胶囊内容来自 `cap_items()`：`(f, 焦距)` / `(ISO, 值)` / `(S, 快门)`（side 版式不显示光圈）；手动覆写 `ov_params` 时改画一行文字。副行是独立的一块，不再作为「参数缺失时的回落」。
 
 ### 2.6 corner（细白边 + 四角参数）
 
 ```
-margin = round(short * ratio / 100)   // ratio 默认 3.2
-照片：cover 到 (w-2*margin, h-2*margin)，居中，四周铺白
-参数四行：focal / aperture / shutter / "ISO {iso}"
-位置：logo_pos = left-top / left-bottom / right-top / right-bottom（默认 left-bottom）
-画法：draw_outlined —— 先四向偏移 0.045*size 画深色描边，再画白字
+照片满幅（不铺白边）；文字块压在角落，位置由 layout 决定：tl / tr / bl / br（默认 bl）
+margin = short * 0.045
+行序：图标（可选）→ 机型 → 参数四行（focal / aperture / shutter / "ISO {iso}"）→ 副行
+参数有 ov_params 覆写时改画一行；每个元素都吃 off_* 与 scale_*
+画法：draw_outlined —— 先四向偏移 0.045*size 画深色描边，再画白字（文字恒为白字，不吃 color）
 ```
 
 ### 2.7 inset（细白边 + 文字压照片底部）
 
 ```
-pad = round(short * ratio / 100)      // ratio 默认 1.6，接近手机端的 1.5% 白边
-整图铺白 → 照片 cover 到内框
-文字：底部居中，压在照片上
-  show.logo  → 画品牌字标（白字描边）
-  show.model → 画机型
-  否则       → 画 m.params()
+pad = round(short * ratio / 100)      // ratio = 白边宽度（默认 1.6）
+整图铺白 → 照片铺进内框（不裁切）
+文字块：底部居中、整体贴底（bottom = pad + h - base*0.9），按显示开关自上而下堆叠：
+  图标（logo_h = base*1.30）→ 机型（base）→ 参数（base*0.90）→ 副行（base*0.72）
+各行都可拖动（off_*）与调字号（scale_*）；不再有「图标与参数互斥」
 ```
+
+### 2.8 panel（色卡面板）
+
+```
+背景：整图模糊（半径 short*0.105/2）+ 压暗 ×0.58
+面板：居中圆角矩形，与背景按 0.34 混合（fill_round_alpha）
+色块：palette_colors() 取 n 色；rows = n<=3 ? 1 : 2，per = ceil(n/rows)
+      cell = short*0.11，圆点（cell/2）或方块（cell*0.16）；下方 HEX 标注
+文字块：面板下方居中（draw_text_block），吃 off_* / scale_*
+```
+
+### 2.9 poster（海报）
+
+```
+版式：stack（标题 + 照片 + 底部带）/ letterbox（上下黑边 + 字幕）/ split（左照片 + 右侧票根）
+背景：solid（color）/ gradient（color → poster_color2 竖向渐变）/ blur（模糊压暗）
+照片：圆角按 radius 与画布实际底色混合（不泛白）
+文案：poster_title / poster_subtitle / poster_footer（可在右栏改）
+装饰：barcode（确定性伪随机条码）/ lines（两条细线）/ dots（一排圆点）
+底部带 / 黑边高度 = max(bar%, 装饰 + 文字块实测高度)，避免 EXIF 行被画到画布外
+```
+
+`palette_colors(im, n)`：按步长采样（约 64×64 样本，不做整图缩放）→ k-means（按亮度等距取初始质心，10 轮）→ 按亮度从亮到暗排序。确定性，结果可复现。
 
 ## 3. 字体与字号
 
@@ -127,9 +150,10 @@ pad = round(short * ratio / 100)      // ratio 默认 1.6，接近手机端的 1
 | mat `one` 单行 | `short * 0.0185 * boost` | — | — | 同上 |
 | overlay | `short * 0.0235` | `short * 0.0178` | `short * 0.0150` | `short * 0.0225` |
 | float | `cw * 0.0232` | `cw * 0.0176` | `cw * 0.0142` | `cw * 0.0215` |
-| side | `short * 0.0230` | 胶囊 `cap_h * 0.42` | `short * 0.0155` | `short * 0.0230` |
-| corner | — | `short * 0.0210` | — | — |
-| inset | `short * 0.0215` | `short * 0.0175` | — | `short * 0.0240` |
+| side | `short * 0.0180` | 胶囊 `cap_h * 0.52`（`cap_h = short*0.046`） | `short * 0.0155` | `short * 0.050` |
+| corner | `short * 0.030` | `short * 0.038 * brand_size` | `short * 0.022` | `short * 0.040` |
+| inset | `base` | `base * 0.90` | `base * 0.72` | `base * 1.30`（`base = short*0.0230`） |
+| panel / poster 文字块 | `base` | `base * 0.86` | `base * 0.70` | `base * 1.25`（`base = short*0.0230`） |
 
 `boost = 1.18`，仅当 `layout = "center"`（居中展览的机型放大一档）。
 
@@ -318,7 +342,7 @@ r > 16 时：缩到 1/4 → blur(r/4) → 放大回 (cw, ch)
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `mode` | String | `mat` / `strip` / `float` / `overlay` / `side` / `corner` / `inset` |
+| `mode` | String | `mat` / `strip` / `float` / `overlay` / `side` / `corner` / `inset` / `panel` / `poster` |
 | `bar` | f32 | 底栏占短边百分比（默认 12.0） |
 | `ratio` | f32 | 留白占短边百分比（默认 4.0） |
 | `layout` | String | `two` / `one` / `right` / `center` |
@@ -335,22 +359,30 @@ r > 16 时：缩到 1/4 → blur(r/4) → 放大回 (cw, ch)
 | `desc` | Option\<String\> | 模板说明（左栏卡片副标题） |
 | `off_model/param/sub/logo` | Option\<[f32;2]\> | 自由排版偏移（画布百分比） |
 | `scale_model/param/sub/logo` | Option\<f32\> | 字号倍率（0.3–3.0） |
-| `font` | Option\<String\> | 字体名（对应 `FONTS` 表或 `fonts/` 目录） |
+| `font` | Option\<String\> | **保留字段**：渲染层从不读取，`apply_overrides` 也不再写入（避免存出死字段） |
 | `fits` | Option\<String\> | 建议画幅 |
-| `show` | Option\<String\> | 模板自带的显示集合，如 `"logo"` / `"params"` / `"model,logo"`；为空则用全部开关 |
+| `show` | Option\<String\> | 模板自带的显示集合，如 `"logo"` / `"params"` / `"model,logo"`；为空则用全部开关；全关写 `"none"` |
+| `palette_n` | Option\<usize\> | 色卡取色数量（None / 0 = 不画色卡） |
+| `palette_shape` | Option\<String\> | `dot`（圆点）/ `square`（方块） |
+| `palette_label` | Option\<String\> | `hex` / `none` |
+| `poster_bg` | Option\<String\> | `solid` / `gradient` / `blur` |
+| `poster_color2` | Option\<String\> | 渐变第二色 `"r,g,b"` |
+| `poster_layout` | Option\<String\> | `stack` / `letterbox` / `split` |
+| `poster_title` / `poster_subtitle` / `poster_footer` | Option\<String\> | 海报固定文案（可在右栏改） |
+| `poster_deco` | Option\<String\> | `none` / `barcode` / `lines` / `dots` |
 
 ### 9.2 文件
 
 | 文件 | 位置 | 内容 |
 |---|---|---|
-| `templates.json` | 项目根（`include_str!` 内嵌进二进制） | 43 个内置模板（经典 17 + 表情/白边/四角/卡片/水印/签名/留白 26） |
+| `templates.json` | 项目根（`include_str!` 内嵌进二进制） | 50 个内置模板：边框 37（印象 5 / 白边 7 / 简约 4 / 卡片 4 / 水印 6 / 背景模糊 2 / 渐变叠字 1 / 经典白框 8）+ 画幅 3 + 色卡 5 + 海报 5 |
 | `user_templates.json` | `data_dir()` | 用户模板，key 前缀 `my:` |
 | `settings.json` | `data_dir()` | GUI 状态（见 §10.1） |
 | `fonts/` | exe 同级 | 自定义字体 `.ttf` / `.otf` |
 
 `data_dir()`：先看 exe 目录是否有 `templates.json`，没有则向上最多 4 层找；都找不到回落 exe 目录 —— 开发态（`rust/ui/target/release`）与发布态写的是同一份配置。
 
-模板排序 `tpl_rank()`：`my:` 前缀排 0（置顶），内置按 `ORDER` 数组下标 `100 + i`。
+模板排序 `tpl_rank()`：`模块下标 * 1000 + 模块内下标`。模块顺序见 `MODULES`（我的模板 / 边框 / 色卡 / 海报 / 画幅），模块内按 `ORDER` 数组下标，`my:` 保持字典序。`tpl_module()` 由 key 前缀派生（`square`/`portrait`/`landscape` 归「画幅」），`tpl_group()` 给出模块内的子分组名。
 
 ## 10. GUI 架构
 
@@ -360,12 +392,12 @@ r > 16 时：缩到 1/4 → blur(r/4) → 放大回 (cw, ch)
 
 | 类别 | 字段 |
 |---|---|
-| 模板与参数 | `templates`、`tpl_idx`、`bar`、`ratio`、`logo_pos`、`color`、`show[7]`、`off_*`、`scale_*`、`edit_target`、`font_name` |
+| 模板与参数 | `templates`、`tpl_idx`、`module`、`bar`、`ratio`、`logo_pos`、`color`、`show[7]`、`off_*`、`scale_*`、`edit_target`、`font_name`、`palette_*`、`poster_*` |
 | 文件与预览 | `files`、`file_idx`、`preview`、`preview_src`、`preview_fast`、`raw_tex`、`zoom`、`pan` |
 | 缓存 | `thumbs`、`film`、`film_rx`/`film_gen`、`float_cache`、`float_cache_fast` |
 | 交互与持久化 | `hist`/`hist_at`、`dirty`、`settings_dirty`、`last_save`、`lock_layout`、`interacting`、`need_hi_res` |
 
-`settings.json` 字段：`dark`、`restore_mode`、`edit_target`、`font_name`、`show[7]`、`off_*[2]`、`scale_*`、`last_dir`、`tpl`、`out_format`、`quality`、`max_side`、`ov_model/params/artist/gps`、`lock_layout`。写入按 500ms 节流；`last_save` 初始为「10 秒前」，保证首帧就落盘（reactive 模式下窗口静止不再触发 update）。
+`settings.json` 字段：`dark`、`restore_mode`、`edit_target`、`font_name`、`show[7]`、`off_*[2]`、`scale_*`、`last_dir`、`tpl`、`out_format`、`quality`、`max_side`、`ov_model/params/artist/gps`、`lock_layout`，以及 `bar`/`ratio`/`radius`/`color`/`logo_pos`/`brand`/`logo_style`（均为 `Option`：旧设置文件缺字段时为 `None`，启动时跳过、不覆盖模板默认值）。写入按 500ms 节流；`last_save` 初始为「10 秒前」，保证首帧就落盘（reactive 模式下窗口静止不再触发 update）。
 
 ### 10.2 缓存层
 
@@ -374,7 +406,7 @@ r > 16 时：缩到 1/4 → blur(r/4) → 放大回 (cw, ch)
 | 预览源 | 切图时一次解码，生成 1500px（`preview_src`）与 720px（`preview_fast`）两档，都用 `Arc<RgbImage>`，每帧只 clone 指针 |
 | 预览纹理 | 单张 `TextureHandle`，尺寸变化用 `set()` 复用，不重建 |
 | float 底图 | 按 `file_idx \| tpl_idx \| 几何指纹` 缓存，高清与 720 各一个槽位 |
-| 缩略图 | key = `模板数 \| 字体 \| 主题`，变化即整批重建；每帧最多做 3 张，避免卡顿 |
+| 缩略图 | key = `模板数 \| 字体 \| 主题`，变化即整批重建；换图也整批重建；每帧最多做 3 张，避免卡顿 |
 | 胶片条 | 后台线程 rayon 并行解码，结果带 `(generation, 真实索引)` 回传，切目录后丢弃过期结果 |
 | 字标图 | `trim_cache`：按路径缓存裁掉透明边的 `RgbaImage` |
 
@@ -401,7 +433,7 @@ r > 16 时：缩到 1/4 → blur(r/4) → 放大回 (cw, ch)
 
 ### 10.5 撤销栈
 
-`Snap` 记录模板相关参数（`tpl_idx`、`bar`、`ratio`、`logo_pos`、`color`、`show`、`off_*`、`scale_*`、`edit_target`、`font_name`）。`track()` 在 `dirty` 帧调用：相等去重、500ms 内合并替换末尾、上限 100 步。
+`Snap` 记录模板相关参数（`tpl_idx`、`bar`、`ratio`、`radius`、`logo_pos`、`color`、`brand`、`logo_style`、`show`、`off_*`、`scale_*`、`edit_target`、`font_name`、`palette_*`、`poster_*`）。`track()` 在 `dirty` 帧调用：相等去重、500ms 内合并替换末尾、上限 100 步。
 
 ### 10.6 导出
 
@@ -474,3 +506,37 @@ cd rust\ui;   cargo build --release
 - 新增 8 套内置模板（总数 17 → 25）：`imp-left` / `imp-right` / `imp-narrow` / `edge-brand` / `edge-param` / `corner-param` / `card-logo` / `card-param`。
 - `Tpl.show` 字段：模板可自带显示集合，CLI 与 GUI 共用同一解析（`Show::only`）。
 - 左栏按 `tpl_group()` 分组显示（我的模板 / 印象边框 / 白边边框 / 简约边框 / 卡片边框 / 经典边框）。
+
+### v1.3.0
+- **功能模块**：左栏两级导航（模块胶囊 → 子分组 → 模板卡片），模块 = 我的模板 / 边框 / 色卡 / 海报 / 画幅；`module` 由选中模板派生。
+- **两种新模式**：`panel`（模糊背景 + 居中色卡面板）、`poster`（stack / letterbox / split + 文案 + 装饰）。
+- **10 套新模板**：色卡 5（`color-*`）、海报 5（`poster-*`）；画幅 3 套从边框拆出独立成模块；新增 `mat-left`（德式左对齐，与 `mat-right` 镜像）。
+- **边框整理**：删 4 套真重复（`clean` / `strip-one` / `frost` / `paper`），`sig-*` 并入白边边框，`brand-strip*` 归入水印边框，「留白边框」改名「背景模糊」，「经典边框」拆成「经典白框 / 渐变叠字」。内置模板 43 → 53。
+- **自定义能力全覆盖**：`off_*` / `scale_*` / `show` 七项 / `ov_*` 在全部 10 种模式生效（含 side / corner / inset）；`caps_of()` 按模板置灰不生效的控件；`ratio` 滑条上限按版式给（side、poster split 为 45%）。
+- **修复**：启动按选中模板同步参数；缩略图套用模板 `show`；导出「裁切 + 最长边缩放」不再写坏还原索引；`Show::to_csv()` 全关写 `"none"`；`Tpl.font` 不再写入（渲染层从不读取）。
+- **持久化**：尺寸 / 配色 / 标识位置（`bar`/`ratio`/`radius`/`color`/`logo_pos`/`brand`/`logo_style`）跨次启动恢复，旧设置文件缺字段时跳过。
+
+## 16. 功能模块与参数生效
+
+### 16.1 模块导航
+
+左栏两级：模块胶囊（`MODULES`，带模板计数）→ 模块内子分组（`tpl_group()`）→ 模板卡片。`module` 由选中模板单向派生（`sync_module()`），所有会改 `tpl_idx` 的路径（点击、删除、重命名、撤销、自动适配画幅、键盘上下键）都会同步它，保证列表与选中项一致。搜索时跨模块找；切换模块会清空搜索；↑↓ 只在当前可见列表内移动。
+
+### 16.2 参数语义名
+
+同一个字段在不同版式含义不同，右栏按模板给语义名（`bar_label()` / `ratio_label()`）：
+
+| 字段 | side | inset | poster | 其它 |
+|---|---|---|---|---|
+| `bar` | 照片留白 | — | 底部带 / 黑边高 | 底栏 / 渐变高 |
+| `ratio` | 侧栏宽 | 白边 | 四周留白 / 票根宽 | 留白 |
+
+### 16.3 控件生效置灰（`caps_of`）
+
+右栏每个控件是否可用由 `caps_of(&Tpl)` 决定，与 `render.rs` 各 `render_*` 实际读取的字段一一对应；不生效的控件置灰并给一行说明，避免「能拖但没反应」。要点：corner 不吃 `bar`/`ratio`/`color`/`logo_pos`；panel 不吃 `bar`/`ratio`/`color`/`logo_pos`；poster 的 `split` 不吃 `bar`、`letterbox` 不吃 `ratio`；strip 的副行只有 `third=true` 才画；float 的 `bg="blur"` 时底色不参与。
+
+`ratio` 滑条上限按版式给：side 与 poster `split` 为 45%（侧栏 / 票根宽度占比），其余 12%。egui 的 `Slider` 默认 `SliderClamping::Always` 会把越界值每帧写回，所以上限必须覆盖模板取值，否则模板一选中就被静默钳成上限。
+
+### 16.4 自定义能力覆盖范围
+
+`off_model/param/sub/logo`（拖动）、`scale_*`（字号 / 图标倍率）、`show` 七项开关、`ov_*` 文字覆写在**全部**版式生效（mat / strip / float / overlay / side / corner / inset / panel / poster）。文字块统一走 `draw_text_block()`（panel / poster 共用），自带横向 `fit_size` + `truncate_to` 与纵向底边界，放不下整行跳过而不是被裁一半。拖动限幅 ±50%，滑条范围 ±40%。

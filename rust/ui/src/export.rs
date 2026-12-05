@@ -172,7 +172,8 @@ impl App {
                         }
                         1 => {
                             let info = render::layout_info(&img, &tpl);
-                            if info.restorable {
+                            // 成品被缩放后裁切索引（按原图坐标）会失配，只能放弃裁切还原
+                            if info.restorable && max_side == 0 {
                                 let idx = embed::CropIndex {
                                     tpl: tpl_name.clone(), pad: info.pad, bar: info.bar,
                                     ox: info.ox, oy: info.oy, ow: info.orig_w, oh: info.orig_h,

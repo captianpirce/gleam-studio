@@ -149,6 +149,8 @@ impl App {
                         self.raw_for = Some(*idx);
                     }
                 }
+                // 拖动排版只对吃 off_* 的版式有效（side / corner / inset 不吃，拖了也不该有假反馈）
+                let caps = self.caps();
                 let shown = if self.show_raw {
                     self.raw_tex.as_ref().or(self.preview.as_ref())
                 } else {
@@ -207,6 +209,12 @@ impl App {
                                 if self.dark { egui::Color32::from_black_alpha(140) } else { p.badge },
                                 if self.dark { egui::Color32::WHITE } else { p.dim },
                             )
+                        } else if !caps.off {
+                            (
+                                "当前版式不支持拖动排版 · 左键拖动平移画布".to_string(),
+                                if self.dark { egui::Color32::from_black_alpha(140) } else { p.badge },
+                                if self.dark { egui::Color32::WHITE } else { p.dim },
+                            )
                         } else {
                             (
                                 format!("排版模式 · 拖动移动「{who}」"),
@@ -227,7 +235,7 @@ impl App {
                     // 左键拖动：锁定时 = 平移画布（防误触拖歪文字），解锁才移动文字块
                     let drag = ui.interact(rect, ui.id().with("preview_drag"), egui::Sense::drag());
                     if drag.hovered() {
-                        ui.ctx().set_cursor_icon(if self.lock_layout || self.show_raw {
+                        ui.ctx().set_cursor_icon(if self.lock_layout || self.show_raw || !caps.off {
                             egui::CursorIcon::Grab
                         } else {
                             egui::CursorIcon::Move
@@ -245,7 +253,7 @@ impl App {
                     }
                     if drag.dragged() && !self.show_raw {
                         let d = drag.drag_delta();
-                        if self.lock_layout {
+                        if self.lock_layout || !caps.off {
                             self.pan += d;
                         } else {
                             let dx = d.x / draw.x.max(1.0) * 100.0;
@@ -268,7 +276,7 @@ impl App {
                         }
                     }
                     // 拖动中的反馈：顶部提示 + 居中参考线
-                    if drag.dragged() && !self.show_raw && !self.lock_layout {
+                    if drag.dragged() && !self.show_raw && !self.lock_layout && caps.off {
                         let ovv = match self.edit_target {
                             0 => self.off_model,
                             1 => self.off_param,

@@ -53,6 +53,24 @@ pub struct Tpl {
     #[serde(default)] pub fits: Option<String>,
     /// 该模板建议显示的内容（逗号分隔，如 "logo,params"）；切模板时写进 UI 开关
     #[serde(default)] pub show: Option<String>,
+    /// 色卡：取色数量（None / 0 = 不画色卡）
+    #[serde(default)] pub palette_n: Option<usize>,
+    /// 色卡形状：dot（圆点）/ square（方块）
+    #[serde(default)] pub palette_shape: Option<String>,
+    /// 色卡标注：hex / none
+    #[serde(default)] pub palette_label: Option<String>,
+    /// 海报：背景 solid / gradient / blur
+    #[serde(default)] pub poster_bg: Option<String>,
+    /// 海报：渐变第二色（"r,g,b"）
+    #[serde(default)] pub poster_color2: Option<String>,
+    /// 海报：版式 stack（标题+照片+底部带）/ letterbox（上下黑边+字幕）/ split（左照片+右侧票根）
+    #[serde(default)] pub poster_layout: Option<String>,
+    /// 海报：固定文案（可在右栏改）
+    #[serde(default)] pub poster_title: Option<String>,
+    #[serde(default)] pub poster_subtitle: Option<String>,
+    #[serde(default)] pub poster_footer: Option<String>,
+    /// 海报：装饰 none / barcode / lines / dots
+    #[serde(default)] pub poster_deco: Option<String>,
 }
 
 impl Default for Tpl {
@@ -66,6 +84,9 @@ impl Default for Tpl {
             off_model: None, off_param: None, off_sub: None, off_logo: None,
             scale_model: None, scale_param: None, scale_sub: None, scale_logo: None,
             font: None, fits: None, show: None,
+            palette_n: None, palette_shape: None, palette_label: None,
+            poster_bg: None, poster_color2: None, poster_layout: None,
+            poster_title: None, poster_subtitle: None, poster_footer: None, poster_deco: None,
         }
     }
 }
@@ -176,6 +197,28 @@ impl Show {
             }
         }
         s
+    }
+
+    /// 反向写成模板的 `show` 字段：全开 = None（等价"不限制"），否则只列开启项
+    pub fn to_csv(&self) -> Option<String> {
+        if self.model && self.params && self.lens && self.author
+            && self.date && self.gps && self.logo
+        {
+            return None;
+        }
+        let mut v: Vec<&str> = Vec::new();
+        if self.model { v.push("model"); }
+        if self.params { v.push("params"); }
+        if self.lens { v.push("lens"); }
+        if self.author { v.push("author"); }
+        if self.date { v.push("date"); }
+        if self.gps { v.push("gps"); }
+        if self.logo { v.push("logo"); }
+        // 全关要写成 "none"（空串会被当成"不限制"，重载后变全开）
+        if v.is_empty() {
+            return Some("none".to_string());
+        }
+        Some(v.join(","))
     }
 
 }
@@ -558,6 +601,8 @@ pub fn render(im: &RgbImage, m: &Meta, t: &Tpl, ctx: &Ctx) -> RgbImage {
         "side" => render_side(&img, m, t, ctx),
         "corner" => render_corner(&img, m, t, ctx),
         "inset" => render_inset(&img, m, t, ctx),
+        "panel" => render_panel(&img, m, t, ctx),
+        "poster" => render_poster(&img, m, t, ctx),
         _ => render_flat(&img, m, t, ctx),
     }
 }
@@ -748,8 +793,17 @@ fn render_flat(im: &RgbImage, m: &Meta, t: &Tpl, ctx: &Ctx) -> RgbImage {
         }
     }
 
+    // 色卡行占掉 band 顶部，文字整体下移
+    let band_h = (ch - (oy + h)) as f32;
+    let pal_n = t.palette_n.unwrap_or(0);
+    let pal_h = if pal_n > 0 {
+        draw_palette_row(&mut canvas, im, t, pal_n, lx as f32, rx as f32, bar_top, band_h, reg)
+    } else {
+        0.0
+    };
     let total_h: f32 = lines.iter().map(|l| l.3).sum();
-    let y0 = bar_top + (bar as f32 * 0.10).max((bar as f32 - total_h) / 2.0);
+    let rest = (band_h - pal_h).max(0.0);
+    let y0 = bar_top + pal_h + (rest * 0.10).max((rest - total_h) / 2.0);
 
     let has_logo_row0 = has_logo && t.logo_pos != "center";
     let mut y = y0;
@@ -797,6 +851,13 @@ fn render_flat(im: &RgbImage, m: &Meta, t: &Tpl, ctx: &Ctx) -> RgbImage {
 
 /// 圆角矩形填充（RgbImage 版，用于参数胶囊）
 fn fill_round(canvas: &mut RgbImage, x0: i32, y0: i32, w: u32, h: u32, r: u32, c: [u8; 3]) {
+    fill_round_alpha(canvas, x0, y0, w, h, r, c, 1.0)
+}
+
+/// 圆角矩形填充（可带透明度，用于色卡面板这类要透出背景的元素）
+#[allow(clippy::too_many_arguments)]
+fn fill_round_alpha(canvas: &mut RgbImage, x0: i32, y0: i32, w: u32, h: u32, r: u32,
+                    c: [u8; 3], alpha: f32) {
     if w == 0 || h == 0 {
         return;
     }
@@ -828,7 +889,14 @@ fn fill_round(canvas: &mut RgbImage, x0: i32, y0: i32, w: u32, h: u32, r: u32, c
                 }
             }
             if inside {
-                canvas.put_pixel(px as u32, py as u32, Rgb(c));
+                if alpha >= 1.0 {
+                    canvas.put_pixel(px as u32, py as u32, Rgb(c));
+                } else {
+                    let d = canvas.get_pixel_mut(px as u32, py as u32);
+                    for k in 0..3 {
+                        d[k] = (c[k] as f32 * alpha + d[k] as f32 * (1.0 - alpha)).round() as u8;
+                    }
+                }
             }
         }
     }
@@ -867,7 +935,125 @@ fn cap_items(m: &Meta) -> Vec<(String, String)> {
     v
 }
 
-/// 侧栏版式：一侧留白栏（字标 + 参数胶囊竖排 + 底部机型），另一侧是照片
+fn lum_of(c: &[f32; 3]) -> f32 {
+    0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+}
+
+/// 照片主色：降采样后跑 k-means（确定性初始化，结果可复现），按亮度从亮到暗返回 n 个颜色
+pub fn palette_colors(im: &RgbImage, n: usize) -> Vec<[u8; 3]> {
+    let n = n.clamp(1, 12);
+    // 直接按步长采样（不做整图缩放）：约 64×64 个样本，拖动时每帧重算也够快
+    let (w, h) = (im.width(), im.height());
+    let step = (w.min(h) / 64).max(1);
+    let mut px: Vec<[f32; 3]> = Vec::new();
+    let mut y = 0;
+    while y < h {
+        let mut x = 0;
+        while x < w {
+            let p = im.get_pixel(x, y);
+            px.push([p[0] as f32, p[1] as f32, p[2] as f32]);
+            x += step;
+        }
+        y += step;
+    }
+    if px.is_empty() {
+        return vec![[128, 128, 128]; n];
+    }
+    // 初始化：按亮度排序后等距取 n 个当质心
+    let mut sorted = px.clone();
+    sorted.sort_by(|a, b| lum_of(a).partial_cmp(&lum_of(b)).unwrap_or(std::cmp::Ordering::Equal));
+    let mut cent: Vec<[f32; 3]> = (0..n).map(|i| sorted[i * sorted.len() / n]).collect();
+    let mut assign = vec![0usize; px.len()];
+    for _ in 0..10 {
+        for (i, p) in px.iter().enumerate() {
+            let mut best = 0usize;
+            let mut bd = f32::MAX;
+            for (k, c) in cent.iter().enumerate() {
+                let d = (p[0] - c[0]).powi(2) + (p[1] - c[1]).powi(2) + (p[2] - c[2]).powi(2);
+                if d < bd {
+                    bd = d;
+                    best = k;
+                }
+            }
+            assign[i] = best;
+        }
+        let mut sum = vec![[0f32; 3]; n];
+        let mut cnt = vec![0f32; n];
+        for (i, p) in px.iter().enumerate() {
+            let k = assign[i];
+            for c in 0..3 {
+                sum[k][c] += p[c];
+            }
+            cnt[k] += 1.0;
+        }
+        for k in 0..n {
+            if cnt[k] > 0.0 {
+                for c in 0..3 {
+                    cent[k][c] = sum[k][c] / cnt[k];
+                }
+            }
+        }
+    }
+    let mut out: Vec<[u8; 3]> = cent
+        .iter()
+        .map(|c| {
+            [
+                c[0].clamp(0.0, 255.0) as u8,
+                c[1].clamp(0.0, 255.0) as u8,
+                c[2].clamp(0.0, 255.0) as u8,
+            ]
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        let la = lum_of(&[a[0] as f32, a[1] as f32, a[2] as f32]);
+        let lb = lum_of(&[b[0] as f32, b[1] as f32, b[2] as f32]);
+        lb.partial_cmp(&la).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    out
+}
+
+/// 色卡行：band 顶部一行色块（圆点 / 方块）+ 可选 HEX 标注，返回占用的高度
+#[allow(clippy::too_many_arguments)]
+fn draw_palette_row(canvas: &mut RgbImage, im: &RgbImage, t: &Tpl, n: usize,
+                    lx: f32, rx: f32, top: f32, band: f32, font: &FontArc) -> f32 {
+    let cols = palette_colors(im, n);
+    let square = t.palette_shape.as_deref() == Some("square");
+    let label = t.palette_label.as_deref().unwrap_or("hex");
+    let avail = (rx - lx).max(1.0);
+    let gap = avail / (n as f32 * 1.6);
+    let s = (band * 0.34).min(gap * 0.82).max(6.0);
+    let total_w = s * n as f32 + gap * (n as f32 - 1.0);
+    let x0 = lx + (avail - total_w) / 2.0;
+    let y = top + band * 0.10;
+    let fs = (s * 0.22).max(6.0);
+    for (i, c) in cols.iter().enumerate() {
+        let x = x0 + i as f32 * (s + gap);
+        let r = if square { (s * 0.18) as u32 } else { (s / 2.0) as u32 };
+        fill_round(canvas, x.round() as i32, y.round() as i32, s.round() as u32, s.round() as u32, r, *c);
+        if label != "none" {
+            let txt = format!("#{:02X}{:02X}{:02X}", c[0], c[1], c[2]);
+            let tw = text_w(font, fs, &txt);
+            draw(canvas, font, fs, x + (s - tw) / 2.0, y + s + fs * 0.35, &txt, [122, 122, 126]);
+        }
+    }
+    s + if label != "none" { fs * 1.5 } else { 0.0 } + band * 0.06
+}
+
+/// 偏移：按画布百分比解析成像素（side / corner / inset 共用，与 mat / strip 同口径）
+fn off_px(o: Option<[f32; 2]>, cw: u32, ch: u32) -> (f32, f32) {
+    match o {
+        Some(v) => (v[0] * cw as f32 / 100.0, v[1] * ch as f32 / 100.0),
+        None => (0.0, 0.0),
+    }
+}
+
+/// 字号 / 图标倍率（与其它版式的 sf 闭包同口径：clamp 0.3–3.0）
+fn scale_of(v: Option<f32>) -> f32 {
+    v.unwrap_or(1.0).clamp(0.3, 3.0)
+}
+
+/// 侧栏版式：一侧留白栏（图标 + 参数胶囊 + 副行 + 底部机型），另一侧是照片。
+/// 栏内每个元素都吃 off_*（可拖动）与 scale_*（可调字号），与 mat / strip 口径一致。
 fn render_side(im: &RgbImage, m: &Meta, t: &Tpl, ctx: &Ctx) -> RgbImage {
     let (w, h) = (im.width(), im.height());
     let short = w.min(h) as f32;
@@ -900,66 +1086,89 @@ fn render_side(im: &RgbImage, m: &Meta, t: &Tpl, ctx: &Ctx) -> RgbImage {
     let brand = brand_of(m, t);
     let logo_style = t.logo_style.clone().unwrap_or_else(|| "word".to_string());
     let white = dark;
+    let (olx, oly) = off_px(t.off_logo, cw, ch);
+    let (opx, opy) = off_px(t.off_param, cw, ch);
+    let (osx, osy) = off_px(t.off_sub, cw, ch);
+    let (omx, omy) = off_px(t.off_model, cw, ch);
+    let s_logo = scale_of(t.scale_logo);
+    let s_param = scale_of(t.scale_param);
+    let s_sub = scale_of(t.scale_sub);
+    let s_model = scale_of(t.scale_model);
     let mut ly = pad as f32 + h as f32 * 0.26;
 
+    // 图标
     if ctx.show.logo && brand != "unknown" {
-        let lh = (short * 0.050).round().max(fl);
+        let lh = (short * 0.050 * s_logo).round().max(fl);
         let lw0 = logo_width(ctx, &brand, lh, &logo_style, white);
         let scale = if lw0 > 1.0 { (col_w * 0.66 / lw0).clamp(0.5, 1.8) } else { 1.0 };
         let lh2 = lh * scale;
         let lw2 = lw0 * scale;
-        draw_logo(&mut canvas, ctx, &brand, cx - lw2 / 2.0, ly, lh2, "left", white, &logo_style);
+        draw_logo(&mut canvas, ctx, &brand, cx - lw2 / 2.0 + olx, ly + oly, lh2, "left", white, &logo_style);
         ly += lh2 + short * 0.085;
     }
 
+    // 参数：手动覆写时用一行文字，否则走 f / ISO / S 胶囊
     if ctx.show.params {
-        let items = cap_items(m);
-        let cap_h = (short * 0.046).round().max(12.0);
-        if items.is_empty() {
-            // 无曝光参数时回落到一行文字（作者 / 日期 / 位置）
-            let txt = sub_line(m, &ctx.show);
-            if !txt.is_empty() {
-                let fs2 = (short * 0.0155).max(fl);
-                let t2 = truncate_to(reg, fs2, &txt, col_w);
-                let tw2 = text_w(reg, fs2, &t2);
-                draw(&mut canvas, reg, fs2, cx - tw2 / 2.0, ly, &t2,
-                     if dark { [206, 206, 210] } else { [106, 106, 110] });
+        if let Some(txt) = m.ov_params.as_deref() {
+            let fs2 = (short * 0.0180 * s_param).max(fl);
+            let t2 = truncate_to(reg, fs2, txt, col_w);
+            let tw2 = text_w(reg, fs2, &t2);
+            draw(&mut canvas, reg, fs2, cx - tw2 / 2.0 + opx, ly + opy, &t2,
+                 if dark { [206, 206, 210] } else { [106, 106, 110] });
+            ly += fs2 * 1.6;
+        } else {
+            let items = cap_items(m);
+            let cap_h = (short * 0.046 * s_param).round().max(12.0);
+            let cap_w = (col_w * 0.70).round().max(40.0);
+            let gap = cap_h * 0.62;
+            let cap_bg = if dark { [62, 62, 66] } else { [243, 243, 245] };
+            let cap_tx = if dark { [224, 224, 228] } else { [58, 58, 62] };
+            let fs_cap = (cap_h * 0.52).max(fl);
+            for (icon, val) in items.iter() {
+                let bx = cx - cap_w / 2.0 + opx;
+                let by = ly + opy;
+                if by + cap_h > ch as f32 - pad as f32 {
+                    break;
+                }
+                fill_round(&mut canvas, bx as i32, by as i32, cap_w as u32, cap_h as u32,
+                           (cap_h * 0.30) as u32, cap_bg);
+                let ty = by + (cap_h - fs_cap * 0.78) / 2.0;
+                draw(&mut canvas, reg, fs_cap, bx + cap_h * 0.40, ty, icon, cap_tx);
+                let vw = text_w(reg, fs_cap, val);
+                draw(&mut canvas, reg, fs_cap, bx + cap_w - cap_h * 0.40 - vw, ty, val, cap_tx);
+                ly += cap_h + gap;
             }
-        }
-        let cap_w = (col_w * 0.70).round().max(40.0);
-        let gap = cap_h * 0.62;
-        let cap_bg = if dark { [62, 62, 66] } else { [243, 243, 245] };
-        let cap_tx = if dark { [224, 224, 228] } else { [58, 58, 62] };
-        let fs_cap = (cap_h * 0.52).max(fl);
-        for (icon, val) in items.iter() {
-            let bx = cx - cap_w / 2.0;
-            if ly + cap_h > ch as f32 - pad as f32 {
-                break;
-            }
-            fill_round(&mut canvas, bx as i32, ly as i32, cap_w as u32, cap_h as u32,
-                       (cap_h * 0.30) as u32, cap_bg);
-            let ty = ly + (cap_h - fs_cap * 0.78) / 2.0;
-            draw(&mut canvas, reg, fs_cap, bx + cap_h * 0.40, ty, icon, cap_tx);
-            let vw = text_w(reg, fs_cap, val);
-            draw(&mut canvas, reg, fs_cap, bx + cap_w - cap_h * 0.40 - vw, ty, val, cap_tx);
-            ly += cap_h + gap;
         }
     }
 
+    // 副行：镜头 / 作者 / 日期 / 位置（含经纬度）
+    let sub = sub_line(m, &ctx.show);
+    if !sub.is_empty() {
+        let fs2 = (short * 0.0155 * s_sub).max(fl);
+        let t2 = truncate_to(reg, fs2, &sub, col_w);
+        let tw2 = text_w(reg, fs2, &t2);
+        draw(&mut canvas, reg, fs2, cx - tw2 / 2.0 + osx, ly + osy, &t2,
+             if dark { [196, 196, 200] } else { [116, 116, 120] });
+        ly += fs2 * 1.6;
+    }
+
+    // 机型：贴栏底。默认排版下不与上方元素重叠；用户手动拖过（off_model 非零）就尊重用户位置
     if ctx.show.model && !m.model_short().is_empty() {
-        let fs = (short * 0.0180).max(fl);
+        let fs = (short * 0.0180 * s_model).max(fl);
         let txt = truncate_to(reg, fs, &m.model_short(), col_w);
         let tw = text_w(reg, fs, &txt);
-        let ty = (ch - pad) as f32 - fs * 2.0;
-        if ty > ly {
-            draw(&mut canvas, reg, fs, cx - tw / 2.0, ty, &txt,
+        let ty = (ch - pad) as f32 - fs * 2.0 + omy;
+        let moved = t.off_model.map(|o| o != [0.0, 0.0]).unwrap_or(false);
+        if ty > ly || moved {
+            draw(&mut canvas, reg, fs, cx - tw / 2.0 + omx, ty, &txt,
                  if dark { [196, 196, 200] } else { [116, 116, 120] });
         }
     }
     canvas
 }
 
-/// 四角版式：四行参数白字压在照片角落（tl / tr / bl / br）
+/// 四角版式：机型 / 参数 / 副行（+ 可选图标）白字黑描边压在照片角落（tl / tr / bl / br）。
+/// 每个元素都吃 off_*（可拖动）与 scale_*（可调字号）。
 fn render_corner(im: &RgbImage, m: &Meta, t: &Tpl, ctx: &Ctx) -> RgbImage {
     let (w, h) = (im.width(), im.height());
     let short = w.min(h) as f32;
@@ -970,27 +1179,56 @@ fn render_corner(im: &RgbImage, m: &Meta, t: &Tpl, ctx: &Ctx) -> RgbImage {
     };
     let reg = ctx.reg.as_ref().unwrap_or(bold);
     let fl = (short * 0.005).max(6.0);
-    let fs = (short * 0.038 * t.brand_size.unwrap_or(1.0) * t.scale_param.unwrap_or(1.0))
-        .round()
-        .max(fl);
 
-    let mut lines: Vec<String> = Vec::new();
-    let iso_full = if m.iso.trim().is_empty() { String::new() } else { format!("ISO {}", m.iso.trim()) };
-    for s in [m.focal.as_str(), m.aperture.as_str(), m.shutter.as_str(), iso_full.as_str()] {
-        let s = s.trim();
-        if !s.is_empty() {
-            lines.push(s.to_string());
+    let (olx, oly) = off_px(t.off_logo, w, h);
+    let (omx, omy) = off_px(t.off_model, w, h);
+    let (opx, opy) = off_px(t.off_param, w, h);
+    let (osx, osy) = off_px(t.off_sub, w, h);
+    let s_logo = scale_of(t.scale_logo);
+    let s_model = scale_of(t.scale_model);
+    let s_param = scale_of(t.scale_param);
+    let s_sub = scale_of(t.scale_sub);
+
+    let fs_param = (short * 0.038 * t.brand_size.unwrap_or(1.0) * s_param).round().max(fl);
+    let fs_model = (short * 0.030 * s_model).round().max(fl);
+    let fs_sub = (short * 0.022 * s_sub).round().max(fl);
+    let logo_h = (short * 0.040 * s_logo).round().max(fl);
+
+    let brand = brand_of(m, t);
+    let logo_style = t.logo_style.clone().unwrap_or_else(|| "word".to_string());
+    let has_logo = ctx.show.logo && brand != "unknown";
+
+    // (文本, 字号, 是否粗体, 归属：0=机型 1=参数 2=副行)
+    let mut rows: Vec<(String, f32, bool, u8)> = Vec::new();
+    if ctx.show.model && !m.model_short().is_empty() {
+        rows.push((m.model_short(), fs_model, true, 0));
+    }
+    if ctx.show.params {
+        if let Some(txt) = m.ov_params.as_deref() {
+            if !txt.trim().is_empty() {
+                rows.push((txt.to_string(), fs_param, false, 1));
+            }
+        } else {
+            let iso_full = if m.iso.trim().is_empty() { String::new() } else { format!("ISO {}", m.iso.trim()) };
+            for s in [m.focal.as_str(), m.aperture.as_str(), m.shutter.as_str(), iso_full.as_str()] {
+                let s = s.trim();
+                if !s.is_empty() {
+                    rows.push((s.to_string(), fs_param, false, 1));
+                }
+            }
         }
     }
-    if !ctx.show.params {
-        lines.clear();
+    let sub = sub_line(m, &ctx.show);
+    if !sub.is_empty() {
+        rows.push((sub, fs_sub, false, 2));
     }
-    if lines.is_empty() {
+    if rows.is_empty() && !has_logo {
         return canvas;
     }
 
-    let lh = fs * 1.44;
-    let total = lh * lines.len() as f32;
+    let lh_of = |fs: f32| fs * 1.44;
+    let logo_block = if has_logo { logo_h * 1.35 } else { 0.0 };
+    let total: f32 = logo_block + rows.iter().map(|r| lh_of(r.1)).sum::<f32>();
     let margin = short * 0.045;
     let (bx, by, right) = match t.layout.as_str() {
         "tl" => (margin, margin, false),
@@ -998,16 +1236,30 @@ fn render_corner(im: &RgbImage, m: &Meta, t: &Tpl, ctx: &Ctx) -> RgbImage {
         "br" => (w as f32 - margin, h as f32 - margin - total, true),
         _ => (margin, h as f32 - margin - total, false),
     };
-    for (i, line) in lines.iter().enumerate() {
-        let tw = text_w(reg, fs, line);
+
+    let mut y = by;
+    if has_logo {
+        let align = if right { "right" } else { "left" };
+        draw_logo(&mut canvas, ctx, &brand, bx + olx, y + oly, logo_h, align, true, &logo_style);
+        y += logo_block;
+    }
+    for (txt, fs, is_bold, kind) in rows.iter() {
+        let font = if *is_bold { bold } else { reg };
+        let tw = text_w(font, *fs, txt);
         let x = if right { bx - tw } else { bx };
-        draw_outlined(&mut canvas, reg, fs, x, by + i as f32 * lh, line,
-                      [255, 255, 255], [0, 0, 0]);
+        let (dx, dy) = match *kind {
+            0 => (omx, omy),
+            2 => (osx, osy),
+            _ => (opx, opy),
+        };
+        draw_outlined(&mut canvas, font, *fs, x + dx, y + dy, txt, [255, 255, 255], [0, 0, 0]);
+        y += lh_of(*fs);
     }
     canvas
 }
 
-/// 内嵌版式：细白边 + 字标或参数压在照片底部中央
+/// 内嵌版式：细白边 + 文字压照片底部居中。
+/// 图标 / 机型 / 参数 / 副行按显示开关自上而下堆叠，每个元素都吃 off_*（可拖动）与 scale_*（可调字号）。
 fn render_inset(im: &RgbImage, m: &Meta, t: &Tpl, ctx: &Ctx) -> RgbImage {
     let (w, h) = (im.width(), im.height());
     let short = w.min(h) as f32;
@@ -1021,31 +1273,470 @@ fn render_inset(im: &RgbImage, m: &Meta, t: &Tpl, ctx: &Ctx) -> RgbImage {
     };
     let reg = ctx.reg.as_ref().unwrap_or(bold);
     let fl = (short * 0.005).max(6.0);
-    let fs = (short * 0.0230).round().max(fl);
-    let brand = brand_of(m, t);
-    let y = pad as f32 + h as f32 - fs * 3.0;
+    let base = (short * 0.0230).round().max(fl);
 
-    if ctx.show.logo && brand != "unknown" {
-        let style = t.logo_style.clone().unwrap_or_else(|| "word".to_string());
-        let lh = (fs * 1.30).round().max(fl);
-        let lw = logo_width(ctx, &brand, lh, &style, true);
-        let lx = (w as f32 - lw) / 2.0 + pad as f32;
-        draw_logo(&mut canvas, ctx, &brand, lx, y - lh * 0.10, lh, "left", true, &style);
-            if ctx.show.model {
-            let sub = if ctx.show.model { m.model_short() } else { String::new() };
-            if !sub.is_empty() {
-                let f2 = (fs * 0.78).max(fl);
-                let tw = text_w(reg, f2, &sub);
-                draw_outlined(&mut canvas, reg, f2, (w as f32 - tw) / 2.0 + pad as f32,
-                              y + lh * 1.25, &sub, [255, 255, 255], [0, 0, 0]);
+    let s_logo = scale_of(t.scale_logo);
+    let s_model = scale_of(t.scale_model);
+    let s_param = scale_of(t.scale_param);
+    let s_sub = scale_of(t.scale_sub);
+    let fs_model = (base * s_model).round().max(fl);
+    let fs_param = (base * 0.90 * s_param).round().max(fl);
+    let fs_sub = (base * 0.72 * s_sub).round().max(fl);
+    let logo_h = (base * 1.30 * s_logo).round().max(fl);
+
+    let brand = brand_of(m, t);
+    let style = t.logo_style.clone().unwrap_or_else(|| "word".to_string());
+    let has_logo = ctx.show.logo && brand != "unknown";
+    let model_txt = if ctx.show.model { m.model_short() } else { String::new() };
+    let param_txt = if ctx.show.params { m.params() } else { String::new() };
+    let sub_txt = sub_line(m, &ctx.show);
+
+    // (归属：0=图标 1=机型 2=参数 3=副行, 行高)
+    let mut rows: Vec<(u8, f32)> = Vec::new();
+    if has_logo {
+        rows.push((0, logo_h * 1.25));
+    }
+    if !model_txt.is_empty() {
+        rows.push((1, fs_model * 1.35));
+    }
+    if !param_txt.is_empty() {
+        rows.push((2, fs_param * 1.35));
+    }
+    if !sub_txt.is_empty() {
+        rows.push((3, fs_sub * 1.35));
+    }
+    if rows.is_empty() {
+        return canvas;
+    }
+
+    let total: f32 = rows.iter().map(|r| r.1).sum();
+    let bottom = pad as f32 + h as f32 - base * 0.9;
+    let cx = pad as f32 + w as f32 / 2.0;
+    let mut y = bottom - total;
+    for (kind, hh) in rows {
+        match kind {
+            0 => {
+                let (dx, dy) = off_px(t.off_logo, w, h);
+                draw_logo(&mut canvas, ctx, &brand, cx + dx, y + dy, logo_h, "center", true, &style);
+            }
+            1 => {
+                let (dx, dy) = off_px(t.off_model, w, h);
+                let tw = text_w(bold, fs_model, &model_txt);
+                draw_outlined(&mut canvas, bold, fs_model, cx - tw / 2.0 + dx, y + dy,
+                              &model_txt, [255, 255, 255], [0, 0, 0]);
+            }
+            2 => {
+                let (dx, dy) = off_px(t.off_param, w, h);
+                let tw = text_w(reg, fs_param, &param_txt);
+                draw_outlined(&mut canvas, reg, fs_param, cx - tw / 2.0 + dx, y + dy,
+                              &param_txt, [255, 255, 255], [0, 0, 0]);
+            }
+            _ => {
+                let (dx, dy) = off_px(t.off_sub, w, h);
+                let tw = text_w(reg, fs_sub, &sub_txt);
+                draw_outlined(&mut canvas, reg, fs_sub, cx - tw / 2.0 + dx, y + dy,
+                              &sub_txt, [255, 255, 255], [0, 0, 0]);
             }
         }
-    } else if ctx.show.params {
+        y += hh;
+    }
+    canvas
+}
+
+/// 文字块：图标 / 机型 / 参数 / 副行，自上而下居中堆叠；每个元素吃 off_*（拖动）与 scale_*（字号）。
+/// dark=true 用于压暗背景（浅色字），false 用于浅色底（深色字）。返回结束时的 y。
+#[allow(clippy::too_many_arguments)]
+fn draw_text_block(canvas: &mut RgbImage, ctx: &Ctx, m: &Meta, t: &Tpl,
+                   cx: f32, mut ty: f32, base: f32, dark: bool) -> f32 {
+    let (cw, ch) = (canvas.width(), canvas.height());
+    let bold = match &ctx.bold {
+        Some(f) => f,
+        None => return ty,
+    };
+    let reg = ctx.reg.as_ref().unwrap_or(bold);
+    let (olx, oly) = off_px(t.off_logo, cw, ch);
+    let (omx, omy) = off_px(t.off_model, cw, ch);
+    let (opx, opy) = off_px(t.off_param, cw, ch);
+    let (osx, osy) = off_px(t.off_sub, cw, ch);
+    let s_logo = scale_of(t.scale_logo);
+    let s_model = scale_of(t.scale_model);
+    let s_param = scale_of(t.scale_param);
+    let s_sub = scale_of(t.scale_sub);
+    let fl = (cw.min(ch) as f32 * 0.005).max(6.0);
+    let brand = brand_of(m, t);
+    let style = t.logo_style.clone().unwrap_or_else(|| "word".to_string());
+    let (c_model, c_param, c_sub) = if dark {
+        ([250u8, 250, 250], [222, 222, 222], [196, 196, 196])
+    } else {
+        ([26, 26, 28], [74, 74, 78], [112, 112, 116])
+    };
+    // 横向不超出画布、纵向不画到画布外（放不下就整行跳过，而不是被裁掉一半）
+    let max_w = cw as f32 * 0.92;
+    let bottom = ch as f32;
+
+    if ctx.show.logo && brand != "unknown" {
+        let lh = (base * 1.25 * s_logo).round().max(fl);
+        if ty + lh <= bottom {
+            draw_logo(canvas, ctx, &brand, cx + olx, ty + oly, lh, "center", dark, &style);
+            ty += lh * 1.3;
+        }
+    }
+    if ctx.show.model {
+        let txt = m.model_short();
+        if !txt.is_empty() {
+            let f = fit_size(bold, (base * s_model).round().max(fl), &txt, max_w, 0.55);
+            let txt = truncate_to(bold, f, &txt, max_w);
+            if ty + f * 1.2 <= bottom {
+                let tw = text_w(bold, f, &txt);
+                draw(canvas, bold, f, cx - tw / 2.0 + omx, ty + omy, &txt, c_model);
+                ty += f * 1.4;
+            }
+        }
+    }
+    if ctx.show.params {
         let txt = m.params();
         if !txt.is_empty() {
+            let f = fit_size(reg, (base * 0.86 * s_param).round().max(fl), &txt, max_w, 0.55);
+            let txt = truncate_to(reg, f, &txt, max_w);
+            if ty + f * 1.2 <= bottom {
+                let tw = text_w(reg, f, &txt);
+                draw(canvas, reg, f, cx - tw / 2.0 + opx, ty + opy, &txt, c_param);
+                ty += f * 1.4;
+            }
+        }
+    }
+    let sub = sub_line(m, &ctx.show);
+    if !sub.is_empty() {
+        let f = fit_size(reg, (base * 0.70 * s_sub).round().max(fl), &sub, max_w, 0.55);
+        let sub = truncate_to(reg, f, &sub, max_w);
+        if ty + f * 1.2 <= bottom {
+            let tw = text_w(reg, f, &sub);
+            draw(canvas, reg, f, cx - tw / 2.0 + osx, ty + osy, &sub, c_sub);
+            ty += f * 1.4;
+        }
+    }
+    ty
+}
+
+/// 色卡面板版式：模糊压暗的照片当背景，居中一块半透明圆角面板，
+/// 面板里是色块 + HEX 标注；图标 / 机型 / 参数 / 副行排在面板下方，都可拖动（off_*）与调字号（scale_*）。
+fn render_panel(im: &RgbImage, m: &Meta, t: &Tpl, ctx: &Ctx) -> RgbImage {
+    let (w, h) = (im.width(), im.height());
+    let short = w.min(h) as f32;
+    let fl = (short * 0.005).max(6.0);
+
+    // 背景：模糊 + 压暗（与 float 的模糊背景同一套做法）
+    let mut canvas = {
+        let r = (short * 0.105 / 2.0).max(8.0);
+        let mut bg = if r > 16.0 {
+            let k = 4u32;
+            let small = resize_fast(im, (w / k).max(1), (h / k).max(1));
+            let b = imageops::blur(&small, (r / k as f32).max(2.0));
+            resize_fast(&b, w, h)
+        } else {
+            imageops::blur(im, r)
+        };
+        for p in bg.pixels_mut() {
+            for c in 0..3 {
+                p[c] = (p[c] as f32 * 0.58) as u8;
+            }
+        }
+        bg
+    };
+
+    let Some(reg) = ctx.reg.as_ref().or(ctx.bold.as_ref()) else {
+        return canvas;
+    };
+    let n = t.palette_n.unwrap_or(6).clamp(1, 12);
+    let cols = palette_colors(im, n);
+    let rows = if n <= 3 { 1 } else { 2 };
+    let per = n.div_ceil(rows);
+    let square = t.palette_shape.as_deref() == Some("square");
+    let label = t.palette_label.as_deref().unwrap_or("hex");
+
+    let cell = (short * 0.11).max(24.0);
+    let gap = cell * 0.55;
+    let fs = (cell * 0.20).max(fl);
+    let row_h = cell + fs * 1.9;
+    let panel_w = per as f32 * cell + (per as f32 - 1.0) * gap + cell * 0.9;
+    let panel_h = rows as f32 * row_h + (rows as f32 - 1.0) * gap + cell * 0.9;
+    let px0 = (w as f32 - panel_w) / 2.0;
+    let py0 = (h as f32 - panel_h) / 2.0;
+
+    fill_round_alpha(&mut canvas, px0 as i32, py0 as i32, panel_w as u32, panel_h as u32,
+                     (cell * 0.28) as u32, [255, 255, 255], 0.34);
+
+    for (i, col) in cols.iter().enumerate() {
+        let r = i / per;
+        let c = i % per;
+        let x = px0 + cell * 0.45 + c as f32 * (cell + gap);
+        let y = py0 + cell * 0.45 + r as f32 * (row_h + gap);
+        let rad = if square { (cell * 0.16) as u32 } else { (cell / 2.0) as u32 };
+        fill_round(&mut canvas, x.round() as i32, y.round() as i32, cell.round() as u32,
+                   cell.round() as u32, rad, *col);
+        if label != "none" {
+            let txt = format!("#{:02X}{:02X}{:02X}", col[0], col[1], col[2]);
             let tw = text_w(reg, fs, &txt);
-            draw_outlined(&mut canvas, reg, fs, (w as f32 - tw) / 2.0 + pad as f32, y,
-                          &txt, [255, 255, 255], [0, 0, 0]);
+            draw(&mut canvas, reg, fs, x + (cell - tw) / 2.0, y + cell + fs * 0.35, &txt, [235, 235, 238]);
+        }
+    }
+
+    // 文字：面板下方居中（与海报共用同一个文字块）
+    let base = (short * 0.0230).round().max(fl);
+    let ty = py0 + panel_h + short * 0.035;
+    draw_text_block(&mut canvas, ctx, m, t, w as f32 / 2.0, ty, base, true);
+    canvas
+}
+
+/// 海报装饰：barcode（条码）/ lines（细线）/ dots（圆点）。同一位置永远同一组宽度，结果可复现。
+fn draw_deco(canvas: &mut RgbImage, kind: &str, x: f32, y: f32, w: f32, h: f32, c: [u8; 3]) {
+    let (x0, y0) = (x.round() as i32, y.round() as i32);
+    let (wi, hi) = (w.round().max(1.0) as i32, h.round().max(1.0) as i32);
+    let put = |canvas: &mut RgbImage, px: i32, py: i32| {
+        if px >= 0 && py >= 0 && (px as u32) < canvas.width() && (py as u32) < canvas.height() {
+            canvas.put_pixel(px as u32, py as u32, Rgb(c));
+        }
+    };
+    match kind {
+        "barcode" => {
+            let mut seed: u32 = 0x9E37_79B9;
+            let mut cx = 0i32;
+            while cx < wi {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let bw = 1 + ((seed >> 27) as i32 % 3);
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let gap = 1 + ((seed >> 28) as i32 % 3);
+                let wbar = bw.min(wi - cx).max(1);
+                for yy in 0..hi {
+                    for xx in 0..wbar {
+                        put(canvas, x0 + cx + xx, y0 + yy);
+                    }
+                }
+                cx += wbar + gap;
+            }
+        }
+        "lines" => {
+            let th = ((hi as f32) * 0.08).round().max(1.0) as i32;
+            for k in [0i32, hi / 2] {
+                for yy in 0..th {
+                    for xx in 0..wi {
+                        put(canvas, x0 + xx, y0 + k + yy);
+                    }
+                }
+            }
+        }
+        "dots" => {
+            let d = ((hi as f32) * 0.5).round().max(2.0);
+            let n = ((wi as f32) / (d * 2.2)).floor().max(1.0) as i32;
+            let step = wi as f32 / n as f32;
+            for i in 0..n {
+                let cx = x0 as f32 + step * (i as f32 + 0.5);
+                let cy = y0 as f32 + hi as f32 / 2.0;
+                fill_round(canvas, (cx - d / 2.0).round() as i32, (cy - d / 2.0).round() as i32,
+                           d.round() as u32, d.round() as u32, (d / 2.0) as u32, c);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// 海报几何：(画布宽, 画布高, 照片 x, 照片 y, 底部带顶 y, 底部带高)
+/// band_content / lb_content 是「装饰 + 文字块」的实测高度估计，用来兜住底部带与黑边，
+/// 避免 EXIF 行被画到画布外。
+fn poster_geom(im: &RgbImage, t: &Tpl, has_title: bool,
+               band_content: u32, lb_content: u32) -> (u32, u32, u32, u32, f32, f32) {
+    let (w, h) = (im.width(), im.height());
+    let short = w.min(h) as f32;
+    let gap = (short * 0.02).round() as u32;
+    match t.poster_layout.as_deref().unwrap_or("stack") {
+        "letterbox" => {
+            let bh = ((h as f32 * t.bar / 100.0).round() as u32).max(lb_content).max(8);
+            (w, h + bh * 2, 0, bh, (h + bh) as f32, bh as f32)
+        }
+        "split" => {
+            let stub = ((w as f32 * t.ratio / 100.0).round() as u32).max(48);
+            (w + stub, h, 0, 0, 0.0, h as f32)
+        }
+        _ => {
+            let mx = (short * t.ratio / 100.0).round() as u32;
+            let title_h = if has_title { (short * 0.11).round() as u32 } else { 0 };
+            let band = ((short * t.bar / 100.0).round() as u32).max(band_content);
+            let py = mx + title_h + gap;
+            (w + mx * 2, py + h + gap + band + mx, mx, py, (py + h + gap) as f32, band as f32)
+        }
+    }
+}
+
+/// 海报版式：背景（纯色 / 渐变 / 模糊）+ 圆角照片框 + 固定文案（标题 / 副标题 / 落款）+ 简单装饰；
+/// EXIF 文字块排在底部带或票根里，都可拖动（off_*）与调字号（scale_*）。
+fn render_poster(im: &RgbImage, m: &Meta, t: &Tpl, ctx: &Ctx) -> RgbImage {
+    let (w, h) = (im.width(), im.height());
+    let short = w.min(h) as f32;
+    let fl = (short * 0.005).max(6.0);
+    let layout = t.poster_layout.as_deref().unwrap_or("stack");
+    let bg1 = parse_rgb(&t.color);
+    let bg2 = t.poster_color2.as_deref().map(parse_rgb).unwrap_or(bg1);
+    let dark = t.poster_bg.as_deref() == Some("blur") || is_dark(&t.color);
+    let title = t.poster_title.as_deref().unwrap_or("");
+    let subtitle = t.poster_subtitle.as_deref().unwrap_or("");
+    let footer = t.poster_footer.as_deref().unwrap_or("");
+    let deco = t.poster_deco.as_deref().unwrap_or("none");
+    let rad = (short * t.radius.unwrap_or(0.0) / 100.0).round() as u32;
+    let gap = (short * 0.02).round() as u32;
+
+    let (cw, ch, px, py, band_top, band_h) = {
+        let mut band_c = short * 0.02;
+        if deco != "none" { band_c += short * 0.055; }
+        if ctx.show.logo { band_c += short * 0.032; }
+        if ctx.show.model { band_c += short * 0.032; }
+        if ctx.show.params { band_c += short * 0.028; }
+        if !sub_line(m, &ctx.show).is_empty() { band_c += short * 0.022; }
+        if !footer.is_empty() { band_c += short * 0.026; }
+        let mut lb_c = band_c;
+        if !title.is_empty() { lb_c += short * 0.065; }
+        if !subtitle.is_empty() { lb_c += short * 0.036; }
+        poster_geom(im, t, !title.is_empty() || !subtitle.is_empty(),
+                    band_c.round() as u32, lb_c.round() as u32)
+    };
+
+    // 背景
+    let mut canvas = match t.poster_bg.as_deref() {
+        Some("blur") => {
+            let r = (short * 0.105 / 2.0).max(8.0);
+            let mut bg = if r > 16.0 {
+                let k = 4u32;
+                let small = resize_fast(im, (cw / k).max(1), (ch / k).max(1));
+                let b = imageops::blur(&small, (r / k as f32).max(2.0));
+                resize_fast(&b, cw, ch)
+            } else {
+                let full = resize_fast(im, cw, ch);
+                imageops::blur(&full, r)
+            };
+            for p in bg.pixels_mut() {
+                for c in 0..3 {
+                    p[c] = (p[c] as f32 * 0.58) as u8;
+                }
+            }
+            bg
+        }
+        Some("gradient") => {
+            let mut bg = RgbImage::new(cw, ch);
+            for y in 0..ch {
+                let k = if ch > 1 { y as f32 / (ch - 1) as f32 } else { 0.0 };
+                let c = [
+                    (bg1[0] as f32 * (1.0 - k) + bg2[0] as f32 * k).round() as u8,
+                    (bg1[1] as f32 * (1.0 - k) + bg2[1] as f32 * k).round() as u8,
+                    (bg1[2] as f32 * (1.0 - k) + bg2[2] as f32 * k).round() as u8,
+                ];
+                for x in 0..cw {
+                    bg.put_pixel(x, y, Rgb(c));
+                }
+            }
+            bg
+        }
+        _ => RgbImage::from_pixel(cw, ch, Rgb(bg1)),
+    };
+
+    // 照片（圆角按画布实际底色混合，避免四角泛白）
+    if rad > 0 {
+        let mask = round_mask(w, h, rad);
+        let mut photo = im.clone();
+        for (x, y, p) in photo.enumerate_pixels_mut() {
+            let a = mask.get_pixel(x, y)[0] as f32 / 255.0;
+            if a >= 1.0 {
+                continue;
+            }
+            let bgp = *canvas.get_pixel((px + x).min(cw - 1), (py + y).min(ch - 1));
+            for c in 0..3 {
+                p[c] = (p[c] as f32 * a + bgp[c] as f32 * (1.0 - a)).round() as u8;
+            }
+        }
+        imageops::replace(&mut canvas, &photo, px as i64, py as i64);
+    } else {
+        imageops::replace(&mut canvas, im, px as i64, py as i64);
+    }
+
+    let Some(bold) = ctx.bold.as_ref() else {
+        return canvas;
+    };
+    let reg = ctx.reg.as_ref().unwrap_or(bold);
+    let (c_title, c_sub, c_foot) = if dark {
+        ([250u8, 250, 250], [206, 206, 210], [160, 160, 166])
+    } else {
+        ([26, 26, 28], [90, 90, 94], [128, 128, 134])
+    };
+    let fs_title = (short * 0.045).round().max(fl);
+    let fs_sub = (short * 0.024).round().max(fl);
+    let fs_foot = (short * 0.018).round().max(fl);
+    let base = (short * 0.0230).round().max(fl);
+    let cx = cw as f32 / 2.0;
+
+    match layout {
+        "letterbox" => {
+            let mut ty = band_top + band_h * 0.20;
+            if !title.is_empty() {
+                let tw = text_w(bold, fs_title, title);
+                draw(&mut canvas, bold, fs_title, cx - tw / 2.0, ty, title, c_title);
+                ty += fs_title * 1.45;
+            }
+            if !subtitle.is_empty() {
+                let tw = text_w(reg, fs_sub, subtitle);
+                draw(&mut canvas, reg, fs_sub, cx - tw / 2.0, ty, subtitle, c_sub);
+                ty += fs_sub * 1.5;
+            }
+            draw_text_block(&mut canvas, ctx, m, t, cx, ty + band_h * 0.05, base * 0.8, dark);
+        }
+        "split" => {
+            let sw = (cw - w) as f32;
+            let scx = w as f32 + sw / 2.0;
+            let mut ty = short * 0.10;
+            if !title.is_empty() {
+                let tw = text_w(bold, fs_title, title);
+                draw(&mut canvas, bold, fs_title, scx - tw / 2.0, ty, title, c_title);
+                ty += fs_title * 1.45;
+            }
+            if !subtitle.is_empty() {
+                let tw = text_w(reg, fs_sub, subtitle);
+                draw(&mut canvas, reg, fs_sub, scx - tw / 2.0, ty, subtitle, c_sub);
+            }
+            // 票根虚线
+            for yy in 0..ch {
+                if (yy / 6) % 2 == 0 && w.saturating_sub(1) < cw {
+                    canvas.put_pixel(w - 1, yy, Rgb(c_foot));
+                }
+            }
+            if deco != "none" {
+                let dw = sw * 0.72;
+                draw_deco(&mut canvas, deco, scx - dw / 2.0, h as f32 * 0.62, dw, short * 0.08, c_title);
+            }
+            draw_text_block(&mut canvas, ctx, m, t, scx, h as f32 * 0.80, base * 0.8, dark);
+        }
+        _ => {
+            // 标题区（照片上方）
+            let mx = short * t.ratio / 100.0;
+            let title_h = py as f32 - mx - gap as f32;
+            let mut ty = mx + title_h * 0.08;
+            if !title.is_empty() {
+                let tw = text_w(bold, fs_title, title);
+                draw(&mut canvas, bold, fs_title, cx - tw / 2.0, ty, title, c_title);
+                ty += fs_title * 1.35;
+            }
+            if !subtitle.is_empty() {
+                let tw = text_w(reg, fs_sub, subtitle);
+                draw(&mut canvas, reg, fs_sub, cx - tw / 2.0, ty, subtitle, c_sub);
+            }
+            // 底部带：装饰 + EXIF 文字块 + 落款
+            let mut by = band_top + band_h * 0.10;
+            if deco != "none" {
+                let dw = cw as f32 * 0.5;
+                draw_deco(&mut canvas, deco, cx - dw / 2.0, by, dw, short * 0.035, c_foot);
+                by += short * 0.055;
+            }
+            by = draw_text_block(&mut canvas, ctx, m, t, cx, by, base, dark);
+            if !footer.is_empty() {
+                let tw = text_w(reg, fs_foot, footer);
+                draw(&mut canvas, reg, fs_foot, cx - tw / 2.0, by + fs_foot * 0.3, footer, c_foot);
+            }
         }
     }
     canvas

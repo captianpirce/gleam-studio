@@ -61,6 +61,22 @@ struct Settings {
     /// 锁定排版：锁定时左键拖动 = 平移画布，防误触把文字拖歪
     #[serde(default = "def_lock")]
     lock_layout: bool,
+    /// 尺寸 / 配色 / 标识位置（跨次启动恢复；切模板时会被模板值覆盖）。
+    /// 用 Option：旧 settings.json 没有这些字段时保持 None，不覆盖模板默认值。
+    #[serde(default)]
+    bar: Option<f32>,
+    #[serde(default)]
+    ratio: Option<f32>,
+    #[serde(default)]
+    radius: Option<f32>,
+    #[serde(default)]
+    color: Option<[u8; 3]>,
+    #[serde(default)]
+    logo_pos: Option<String>,
+    #[serde(default)]
+    brand: Option<String>,
+    #[serde(default)]
+    logo_style: Option<String>,
 }
 
 fn def_lock() -> bool { true }
@@ -93,6 +109,13 @@ impl Default for Settings {
             ov_artist: String::new(),
             ov_gps: String::new(),
             lock_layout: true,
+            bar: None,
+            ratio: None,
+            radius: None,
+            color: None,
+            logo_pos: None,
+            brand: None,
+            logo_style: None,
         }
     }
 }
@@ -116,6 +139,16 @@ struct Snap {
     scale_logo: f32,
     edit_target: u8,
     font_name: String,
+    palette_n: usize,
+    palette_shape: String,
+    palette_label: String,
+    poster_title: String,
+    poster_subtitle: String,
+    poster_footer: String,
+    poster_deco: String,
+    radius: f32,
+    brand: String,
+    logo_style: String,
 }
 
 /// 目标文件名不覆盖已有文件：xxx_framed.jpg → xxx_framed-2.jpg …
@@ -190,6 +223,8 @@ struct App {
     /// 胶片条批次号：换目录/换图时自增，丢弃上一批迟到结果
     film_gen: u64,
     filter: String,
+    /// 左栏当前功能模块（由选中模板派生）
+    module: String,
     status: String,
     bar: f32,
     ratio: f32,
@@ -224,6 +259,15 @@ struct App {
     radius: f32,
     brand: String,
     logo_style: String,
+    /// 色卡参数（只对带 palette_n 的模板生效）
+    palette_n: usize,
+    palette_shape: String,
+    palette_label: String,
+    /// 海报文案与装饰（只对海报模板生效）
+    poster_title: String,
+    poster_subtitle: String,
+    poster_footer: String,
+    poster_deco: String,
     orient_label: String,
     /// 原图像素尺寸（状态栏显示用，不受预览缩放影响）
     src_w: u32,
@@ -267,6 +311,7 @@ impl App {
                 if st.tpl.trim().is_empty() { "classic".to_string() } else { st.tpl.trim().to_string() }
             });
         let tpl_idx = tpls.iter().position(|(k, _)| *k == want).unwrap_or(0);
+        let module = tpl_module(&tpls[tpl_idx].0).to_string();
 
         Self {
             ctx_render: render::Ctx {
@@ -326,6 +371,7 @@ impl App {
             film_rx: None,
             film_gen: 0,
             filter: String::new(),
+            module,
             status: "打开一个文件夹开始".into(),
             bar: first.bar,
             ratio: first.ratio,
@@ -360,6 +406,13 @@ impl App {
             radius: 0.0,
             brand: "auto".to_string(),
             logo_style: "auto".to_string(),
+            palette_n: 0,
+            palette_shape: "dot".to_string(),
+            palette_label: "hex".to_string(),
+            poster_title: String::new(),
+            poster_subtitle: String::new(),
+            poster_footer: String::new(),
+            poster_deco: "none".to_string(),
             orient_label: String::new(),
             src_w: 0,
             src_h: 0,
@@ -380,6 +433,13 @@ impl App {
             self.radius = t.radius.unwrap_or(0.0);
             self.brand = if t.brand.is_empty() { "auto".into() } else { t.brand.clone() };
             self.logo_style = t.logo_style.clone().unwrap_or_else(|| "auto".into());
+            self.palette_n = t.palette_n.unwrap_or(0);
+            self.palette_shape = t.palette_shape.clone().unwrap_or_else(|| "dot".into());
+            self.palette_label = t.palette_label.clone().unwrap_or_else(|| "hex".into());
+            self.poster_title = t.poster_title.clone().unwrap_or_default();
+            self.poster_subtitle = t.poster_subtitle.clone().unwrap_or_default();
+            self.poster_footer = t.poster_footer.clone().unwrap_or_default();
+            self.poster_deco = t.poster_deco.clone().unwrap_or_else(|| "none".into());
             if !t.logo_pos.is_empty() {
                 self.logo_pos = t.logo_pos.clone();
             }
@@ -472,6 +532,13 @@ impl App {
             ov_artist: self.ov_artist.clone(),
             ov_gps: self.ov_gps.clone(),
             lock_layout: self.lock_layout,
+            bar: Some(self.bar),
+            ratio: Some(self.ratio),
+            radius: Some(self.radius),
+            color: Some(self.color),
+            logo_pos: Some(self.logo_pos.clone()),
+            brand: Some(self.brand.clone()),
+            logo_style: Some(self.logo_style.clone()),
         };
         if let Ok(text) = serde_json::to_string_pretty(&st) {
             let _ = std::fs::write(settings_path(), text);
@@ -569,10 +636,8 @@ impl App {
         if let Some(i) = self.templates.iter().position(|(_, t)| t.fits.as_deref() == Some(ori)) {
             let cn = self.templates[i].1.desc.clone().unwrap_or_default();
             let name = cn.split('：').next().unwrap_or("").to_string();
-            self.tpl_idx = i;
-            self.sync_params_from_tpl();
+            self.set_tpl(i);
             self.thumb_sig.clear();
-            self.dirty = true;
             let label = match ori { "portrait" => "竖图", "landscape" => "横图", _ => "方图" };
             self.status = format!("{} → 自动切换到「{}」", label, name);
         }
@@ -613,8 +678,7 @@ impl App {
             Ok(_) => {
                 self.reload_templates();
                 if let Some(i) = self.templates.iter().position(|(k, _)| *k == key) {
-                    self.tpl_idx = i;
-                    self.sync_params_from_tpl();
+                    self.set_tpl(i);
                 }
                 self.status = format!("已保存模板「{}」", name);
             }
@@ -637,8 +701,7 @@ impl App {
             Ok(_) => {
                 self.reload_templates();
                 if let Some(i) = self.templates.iter().position(|(k, _)| *k == nk) {
-                    self.tpl_idx = i;
-                    self.sync_params_from_tpl();
+                    self.set_tpl(i);
                 }
                 self.status = format!("已重命名为「{}」", name);
             }
@@ -664,6 +727,10 @@ impl App {
         self.tpl_idx = cur
             .and_then(|k| self.templates.iter().position(|(kk, _)| *kk == k))
             .unwrap_or(0);
+        self.sync_module();
+        // 模板集合变了（删除/重命名/新增）：右栏参数必须重新按当前模板同步，
+        // 否则会把已删模板的尺寸/配色/显示项套到新选中的模板上
+        self.sync_params_from_tpl();
         self.thumbs.clear();
         self.thumb_for = None;
         self.dirty = true; self.settings_dirty = true;
@@ -672,13 +739,16 @@ impl App {
     /// 换目录/换照片时把各类缓存一次性清掉
     fn tpl_filtered(&self) -> Vec<(usize, String)> {
         let q = self.filter.to_lowercase();
+        let search = !q.is_empty();
         self.templates
             .iter()
             .enumerate()
             .filter(|(_, (k, t))| {
-                q.is_empty()
-                    || k.to_lowercase().contains(&q)
-                    || t.desc.as_deref().unwrap_or("").to_lowercase().contains(&q)
+                // 搜索时跨模块找；否则只看当前模块
+                (search || tpl_module(k) == self.module)
+                    && (q.is_empty()
+                        || k.to_lowercase().contains(&q)
+                        || t.desc.as_deref().unwrap_or("").to_lowercase().contains(&q))
             })
             .map(|(i, (k, t))| {
                 let d = t.desc.clone().unwrap_or_default();
@@ -702,14 +772,69 @@ impl App {
         t.scale_param = Some(self.scale_param);
         t.scale_sub = Some(self.scale_sub);
         t.scale_logo = Some(self.scale_logo);
-        t.font = Some(self.font_name.clone());
+        // 注意：Tpl.font 是历史保留字段，渲染层从不读取，所以这里不再写入（避免存出死字段）
         t.brand = self.brand.clone();
         t.logo_style = Some(self.logo_style.clone());
+        // 色卡参数只对带色卡的模板生效，避免把色卡带到普通模板上
+        if t.palette_n.is_some() {
+            t.palette_n = Some(self.palette_n.max(1));
+            t.palette_shape = Some(self.palette_shape.clone());
+            t.palette_label = Some(self.palette_label.clone());
+        } else {
+            t.palette_n = None;
+            t.palette_shape = None;
+            t.palette_label = None;
+        }
+        // 海报文案 / 装饰同理：只对海报模板生效
+        if t.poster_layout.is_some() {
+            t.poster_title = Some(self.poster_title.clone());
+            t.poster_subtitle = Some(self.poster_subtitle.clone());
+            t.poster_footer = Some(self.poster_footer.clone());
+            t.poster_deco = Some(self.poster_deco.clone());
+        } else {
+            t.poster_title = None;
+            t.poster_subtitle = None;
+            t.poster_footer = None;
+            t.poster_deco = None;
+        }
+        // 显示项跟着右栏开关走，否则「存为我的模板」会把勾选结果丢掉
+        t.show = self.show.to_csv();
         t
     }
 
     fn template_at(&self, i: usize) -> Option<render::Tpl> {
         self.templates.get(i).map(|(_, t)| t.clone())
+    }
+
+    /// 当前模板下哪些右栏控件真正生效（不生效的置灰）
+    fn caps(&self) -> Caps {
+        caps_of(&self.template_at(self.tpl_idx).unwrap_or_default())
+    }
+
+    /// 切换模板：同步右栏参数、左栏模块与重绘标记
+    fn set_tpl(&mut self, idx: usize) {
+        if idx >= self.templates.len() {
+            return;
+        }
+        self.tpl_idx = idx;
+        self.sync_params_from_tpl();
+        self.sync_module();
+        self.dirty = true;
+        self.settings_dirty = true;
+    }
+
+    /// 模块由选中模板派生（模板 → 模块单向），保证左栏列表与选中项始终一致
+    fn sync_module(&mut self) {
+        if let Some((k, _)) = self.templates.get(self.tpl_idx) {
+            self.module = tpl_module(k).to_string();
+        }
+    }
+
+    /// 切到指定模块：选中该模块的第一个模板
+    fn set_module(&mut self, m: &str) {
+        if let Some(i) = self.templates.iter().position(|(k, _)| tpl_module(k) == m) {
+            self.set_tpl(i);
+        }
     }
 
     /// 为当前照片批量生成 37 个模板缩略图（300×200 小图渲染，约 0.5–1 s，之后缓存）
@@ -734,12 +859,23 @@ impl App {
             scale_logo: self.scale_logo,
             edit_target: self.edit_target,
             font_name: self.font_name.clone(),
+            palette_n: self.palette_n,
+            palette_shape: self.palette_shape.clone(),
+            palette_label: self.palette_label.clone(),
+            poster_title: self.poster_title.clone(),
+            poster_subtitle: self.poster_subtitle.clone(),
+            poster_footer: self.poster_footer.clone(),
+            poster_deco: self.poster_deco.clone(),
+            radius: self.radius,
+            brand: self.brand.clone(),
+            logo_style: self.logo_style.clone(),
         }
     }
 
     fn restore_snap(&mut self, s: Snap) {
         self.hist_lock = true;
         self.tpl_idx = s.tpl_idx.min(self.templates.len().saturating_sub(1));
+        self.sync_module();
         self.bar = s.bar;
         self.ratio = s.ratio;
         self.logo_pos = s.logo_pos;
@@ -759,6 +895,16 @@ impl App {
         self.scale_param = s.scale_param;
         self.scale_sub = s.scale_sub;
         self.scale_logo = s.scale_logo;
+        self.palette_n = s.palette_n;
+        self.palette_shape = s.palette_shape;
+        self.palette_label = s.palette_label;
+        self.poster_title = s.poster_title;
+        self.poster_subtitle = s.poster_subtitle;
+        self.poster_footer = s.poster_footer;
+        self.poster_deco = s.poster_deco;
+        self.radius = s.radius;
+        self.brand = s.brand;
+        self.logo_style = s.logo_style;
         self.edit_target = s.edit_target;
         self.font_name = s.font_name;
         self.apply_font();
@@ -961,11 +1107,16 @@ impl eframe::App for App {
                 self.dirty = true;
             }
             if up || down {
-                let n = self.templates.len().max(1) as isize;
-                let step = if down { 1 } else { -1 };
-                self.tpl_idx = ((self.tpl_idx as isize + step).rem_euclid(n)) as usize;
-                self.sync_params_from_tpl();
-                self.dirty = true;
+                // 只在左栏当前可见的列表里上下移动（尊重模块与搜索）
+                let items = self.tpl_filtered();
+                if !items.is_empty() {
+                    let step = if down { 1isize } else { -1 };
+                    let next = match items.iter().position(|(i, _)| *i == self.tpl_idx) {
+                        Some(p) => ((p as isize + step).rem_euclid(items.len() as isize)) as usize,
+                        None => 0,
+                    };
+                    self.set_tpl(items[next].0);
+                }
             }
         }
 
@@ -1076,13 +1227,36 @@ fn main() -> eframe::Result<()> {
         "映框TT",
         options,
         Box::new(move |cc| {
+            let st = load_settings();
             let mut app = App::new(cc);
-            // 只有测试模式才用当前模板覆盖已保存的排版参数
+            // 模板派生的参数（尺寸 / 配色 / 标识 / 显示项）必须按选中模板同步，
+            // 否则首帧会拿 templates[0] 的值去渲染上次的模板
+            app.sync_params_from_tpl();
             if std::env::var("YK_FORCE_TPL").is_ok() {
-                app.sync_params_from_tpl();
                 app.auto_fit_for = None;
             } else {
                 app.apply_font();
+                // 旧设置里「裁切 + 最长边缩放」的组合会写坏还原索引，落到内嵌
+                if st.max_side > 0 && app.restore_mode == 1 {
+                    app.restore_mode = 2;
+                }
+                // 切模板会重置自由排版，但重启不该丢掉上次的微调
+                app.off_model = st.off_model;
+                app.off_param = st.off_param;
+                app.off_sub = st.off_sub;
+                app.off_logo = st.off_logo;
+                app.scale_model = st.scale_model;
+                app.scale_param = st.scale_param;
+                app.scale_sub = st.scale_sub;
+                app.scale_logo = st.scale_logo;
+        // 尺寸 / 配色 / 标识位置的调整也跨次恢复（旧设置文件里没有这些字段就跳过，不覆盖模板默认值）
+        if let Some(v) = st.bar { app.bar = v; }
+        if let Some(v) = st.ratio { app.ratio = v; }
+        if let Some(v) = st.radius { app.radius = v; }
+        if let Some(v) = st.color { app.color = v; }
+        if let Some(v) = &st.logo_pos { app.logo_pos = v.clone(); }
+        if let Some(v) = &st.brand { app.brand = v.clone(); }
+        if let Some(v) = &st.logo_style { app.logo_style = v.clone(); }
             }
             if let Some(dir) = args.first() {
                 let p = PathBuf::from(dir);

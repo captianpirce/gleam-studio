@@ -18,7 +18,6 @@ impl App {
         self.auto_fit_for = None;
     }
 
-
     fn meta_for(&self, path: &std::path::Path) -> meta::Meta {
         let mut m = meta::read(&path.to_string_lossy());
         m.ov_model = nz(&self.ov_model);
@@ -73,8 +72,12 @@ impl App {
                 ctx.request_repaint();
                 return;
             }
-            // 缩略图反映模板本身，不跟随右栏临时参数
-            self.ctx_render.show = render::Show::default();
+            // 缩略图反映模板本身，不跟随右栏临时参数；
+            // 显示项用模板自带的 show（否则 edge-none / card-plain 这类模板卡片会多画字标）
+            self.ctx_render.show = match tpl.show.as_deref() {
+                Some(csv) if !csv.trim().is_empty() => render::Show::only(csv),
+                _ => render::Show::default(),
+            };
             let out = render::render(&small, &m, &tpl, &self.ctx_render);
             self.ctx_render.show = self.show.clone();
             let lb = letterbox(&out, if self.dark { [26, 27, 30] } else { [240, 241, 244] });

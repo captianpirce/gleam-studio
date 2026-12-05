@@ -21,6 +21,24 @@ impl App {
                         }
                     });
                 });
+                // 第一级：功能模块（多个模板归一个模块）；第二级才是模块内的分组与卡片
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+                    for &m in MODULES {
+                        let n = self.templates.iter().filter(|(k, _)| tpl_module(k) == m).count();
+                        if n == 0 {
+                            continue;
+                        }
+                        let sel = self.module == m;
+                        let label = format!("{} {}", m, n);
+                        if chip_btn(ui, p, &label, sel, 10.0, egui::vec2(0.0, 20.0)).clicked() && !sel {
+                            // 换模块时清掉搜索，避免选中一个不在结果里的模板
+                            self.filter.clear();
+                            self.set_module(m);
+                        }
+                    }
+                });
                 ui.add_space(6.0);
                 let items = self.tpl_filtered();
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -88,13 +106,12 @@ impl App {
                                 if hov { egui::Color32::WHITE } else { p.mute });
                             if del.clicked() {
                                 self.delete_template(&key);
-                                continue;
+                                // 删除会重建并重排 templates，本帧剩余卡片的下标已失效
+                                break;
                             }
                         }
                         if resp.clicked() && idx != self.tpl_idx {
-                            self.tpl_idx = idx;
-                            self.sync_params_from_tpl();
-                            self.dirty = true; self.settings_dirty = true;
+                            self.set_tpl(idx);
                         }
                         // 右键菜单：存为我的模板 / 重命名 / 删除
                         let mut deleted = false;
@@ -102,10 +119,7 @@ impl App {
                             ui.set_min_width(152.0);
                             if ui.button("存为我的模板…").clicked() {
                                 if self.tpl_idx != idx {
-                                    self.tpl_idx = idx;
-                                    self.sync_params_from_tpl();
-                                    self.dirty = true;
-                                    self.settings_dirty = true;
+                                    self.set_tpl(idx);
                                 }
                                 self.dlg_name = self.unique_tpl_name(&format!("{} 副本", cn));
                                 self.pending_rename = None;
@@ -128,7 +142,7 @@ impl App {
                             }
                         });
                         if deleted {
-                            continue;
+                            break;
                         }
                         resp.on_hover_text(desc);
                     }

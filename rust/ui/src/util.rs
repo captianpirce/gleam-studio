@@ -143,44 +143,176 @@ pub fn tpl_group(key: &str) -> &'static str {
         "我的模板"
     } else if key.starts_with("imp-") {
         "印象边框"
-    } else if key.starts_with("edge-") {
+    } else if key.starts_with("edge-") || key.starts_with("sig-") {
         "白边边框"
     } else if key.starts_with("corner-") {
         "简约边框"
     } else if key.starts_with("card-") {
         "卡片边框"
-    } else if key.starts_with("wm-") {
+    } else if key.starts_with("wm-") || key == "brand-strip" || key == "brand-strip-dark" {
         "水印边框"
-    } else if key.starts_with("sig-") {
-        "签名边框"
-    } else if key.starts_with("ratio-") {
-        "留白边框"
+    } else if key.starts_with("ratio-") || key == "frost" || key == "paper" {
+        "背景模糊"
+    } else if key == "brand-clear" {
+        "渐变叠字"
+    } else if key == "square" || key == "portrait" || key == "landscape" {
+        "画幅裁切"
+    } else if key.starts_with("color-") {
+        "色卡"
+    } else if key.starts_with("poster-") {
+        "海报"
     } else {
-        "经典边框"
+        // mat 系：classic / mat-* / film / polaroid
+        "经典白框"
+    }
+}
+
+/// 功能模块：模板先归模块（左栏第一级），模块内再按 tpl_group 分组（第二级）
+pub const MODULES: &[&str] = &["我的模板", "边框", "色卡", "海报", "画幅"];
+
+pub fn tpl_module(key: &str) -> &'static str {
+    if key.starts_with("my:") {
+        "我的模板"
+    } else if key.starts_with("color-") {
+        "色卡"
+    } else if key.starts_with("poster-") {
+        "海报"
+    } else if key == "square" || key == "portrait" || key == "landscape" {
+        "画幅"
+    } else {
+        "边框"
     }
 }
 
 pub fn tpl_rank(k: &str) -> usize {
-    if k.starts_with("my:") {
+    let m = MODULES.iter().position(|m| *m == tpl_module(k)).unwrap_or(0);
+    // 模块内顺序：内置按 ORDER 下标，未列出的排最后；我的模板保持字典序
+    let inner = if k.starts_with("my:") {
         0
     } else {
-        100 + ORDER.iter().position(|o| *o == k).unwrap_or(900)
+        ORDER.iter().position(|o| *o == k).unwrap_or(900)
+    };
+    m * 1000 + inner
+}
+
+/// 同一个字段在不同版式含义不同，右栏按版式给语义名
+pub fn bar_label(t: &render::Tpl) -> &'static str {
+    match t.mode.as_str() {
+        "side" => "照片留白",
+        "overlay" => "渐变高",
+        "poster" if t.poster_layout.as_deref() == Some("letterbox") => "黑边高",
+        _ => "底栏",
+    }
+}
+
+pub fn ratio_label(t: &render::Tpl) -> &'static str {
+    match t.mode.as_str() {
+        "side" => "侧栏宽",
+        "inset" => "白边",
+        "poster" if t.poster_layout.as_deref() == Some("split") => "票根宽",
+        _ => "留白",
+    }
+}
+
+/// 当前模板下各右栏控件是否真的影响渲染（与 render.rs 各 render_* 实际读取的字段一一对应）。
+/// 不生效的控件在右栏置灰，避免"拖了没反应"。
+#[derive(Clone, Copy)]
+pub struct Caps {
+    pub bar: bool,
+    pub ratio: bool,
+    pub radius: bool,
+    pub brand: bool,
+    pub logo_style: bool,
+    pub logo_pos: bool,
+    pub color: bool,
+    /// off_model / off_param / off_sub / off_logo（预览拖动）
+    pub off: bool,
+    pub scale_model: bool,
+    pub scale_param: bool,
+    pub scale_sub: bool,
+    pub scale_logo: bool,
+    pub show_model: bool,
+    pub show_logo: bool,
+    pub show_params: bool,
+    /// 镜头 / 作者 / 时间 / 位置
+    pub show_sub: bool,
+    /// 留白滑条上限：side 的 ratio 是侧栏宽度占比，量级远大于其它版式
+    pub ratio_max: f32,
+}
+
+pub fn caps_of(t: &render::Tpl) -> Caps {
+    let all = Caps {
+        bar: true, ratio: true, radius: false, brand: true, logo_style: true,
+        logo_pos: true, color: true, off: true,
+        scale_model: true, scale_param: true, scale_sub: true, scale_logo: true,
+        show_model: true, show_logo: true, show_params: true, show_sub: true,
+        ratio_max: 12.0,
+    };
+    match t.mode.as_str() {
+        // strip 只用 bar（pad 算出来但不用）；副行只有 third=true 时才画
+        "strip" => Caps { ratio: false, show_sub: t.third, ..all },
+        // float 没有底栏，logo 恒在机型左侧；模糊背景时底色不参与
+        "float" => Caps {
+            bar: false, radius: true, logo_pos: false,
+            color: t.bg.as_deref() != Some("blur"), ..all
+        },
+        // overlay 文字直接压照片：底色与 logo_pos 都不参与
+        "overlay" => Caps { ratio: false, logo_pos: false, color: false, ..all },
+        // side：bar=照片四周留白，ratio=侧栏宽度占比；左右由 layout 决定（logo_pos 不参与）
+        "side" => Caps { logo_pos: false, ratio_max: 45.0, ..all },
+        // corner：文字恒为白字黑描边（不铺底色）；四角位置由 layout 决定
+        "corner" => Caps { bar: false, ratio: false, logo_pos: false, color: false, ..all },
+        // inset：ratio=白边宽度，文字压照片底部居中
+        "inset" => Caps { bar: false, logo_pos: false, ..all },
+        // panel：模糊背景 + 居中色卡面板；底栏/留白/圆角/底色/位置都不参与
+        "panel" => Caps {
+            bar: false, ratio: false, logo_pos: false, color: false, ..all
+        },
+        // poster：bar=底部带/黑边高（split 不用），ratio=四周留白/票根宽（letterbox 不用），
+        // radius=照片圆角；文字块居中
+        "poster" => {
+            let split = t.poster_layout.as_deref() == Some("split");
+            let letterbox = t.poster_layout.as_deref() == Some("letterbox");
+            Caps {
+                logo_pos: false,
+                radius: true,
+                bar: !split,
+                ratio: !letterbox,
+                ratio_max: if split { 45.0 } else { 12.0 },
+                ..all
+            }
+        }
+        // mat：除圆角外全部生效
+        _ => all,
     }
 }
 
 /// 模板显示顺序（按版式逻辑，不按字母序）
 pub const ORDER: &[&str] = &[
-    "imp-left", "imp-right", "imp-narrow", "imp-dark",
-    "imp-wide", "edge-brand", "edge-param", "edge-both",
-    "edge-none", "corner-param", "corner-tl", "corner-tr",
-    "corner-br", "card-logo", "card-param", "card-both",
-    "card-plain", "wm-left", "wm-right", "wm-dark",
-    "wm-thin", "sig-brand", "sig-param", "sig-plain",
-    "ratio-blur", "ratio-min", "classic", "mat-min",
-    "mat-gallery", "mat-center", "mat-right", "film",
-    "polaroid", "clean", "brand-strip", "brand-strip-dark",
-    "strip-one", "frost", "paper", "brand-clear",
+    // 印象边框
+    "imp-left", "imp-right", "imp-narrow", "imp-dark", "imp-wide",
+    // 白边边框（sig-* 是加粗白边，归在一起）
+    "edge-brand", "edge-param", "edge-both", "edge-none",
+    "sig-brand", "sig-param", "sig-plain",
+    // 简约边框
+    "corner-param", "corner-tl", "corner-tr", "corner-br",
+    // 卡片边框
+    "card-logo", "card-param", "card-both", "card-plain",
+    // 水印边框（brand-strip* 带第三行，能力与 wm-* 互补）
+    "wm-left", "wm-right", "wm-dark", "wm-thin",
+    "brand-strip", "brand-strip-dark",
+    // 背景模糊
+    "ratio-blur", "ratio-min",
+    // 渐变叠字
+    "brand-clear",
+    // 经典白框（mat 系）
+    "classic", "mat-min", "mat-gallery", "mat-center", "mat-right", "mat-left", "film", "polaroid",
+    // 画幅裁切（独立模块）
     "square", "portrait", "landscape",
+    // 色卡
+    "color-classic", "color-fine", "color-frame", "color-panel", "color-mini",
+    // 海报
+    "poster-movie", "poster-ticket", "poster-weekly", "poster-honour", "poster-grad",
 ];
 
 pub const BRANDS: &[(&str, &str)] = &[
