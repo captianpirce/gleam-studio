@@ -1,4 +1,5 @@
 //! 映框TT 渲染核（库）：EXIF + 模板 + 四种版式
+pub mod collage;
 pub mod embed;
 pub mod embedded;
 pub mod exif_write;

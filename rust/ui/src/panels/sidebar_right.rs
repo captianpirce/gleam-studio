@@ -2,6 +2,9 @@
 
 impl App {
     fn ui_right(&mut self, ctx: &egui::Context, p: Pal) {
+        if self.mode == WorkspaceMode::Collage {
+            return self.ui_right_collage(ctx, p);
+        }
         // ---------------- 右栏：分组卡片 ----------------
         egui::SidePanel::right("params")
             .exact_width(300.0)

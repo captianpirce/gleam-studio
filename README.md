@@ -89,6 +89,21 @@
 
 自定义模板：在左栏卡片上右键「存为我的模板」/「重命名」/「删除」，或调好参数后点「存为我的模板」。自定义模板存 `user_templates.json`，排在内置前面。
 
+### 多图拼图
+
+顶栏「相框 | 拼图」切换工作台（`Ctrl+1` / `Ctrl+2`）。两个工作台完全独立，切回来照片列表、模板选择、排版参数都还在。
+
+| 项 | 说明 |
+|---|---|
+| 版式 | 14 种：2 图（左右 / 上下 / 左大右小）、3 图（三列 / 左一右二 / 上一下二）、4 图（2×2 / 左一右三）、6 图（3×2）、9 图（3×3）、竖长图 / 横长图（按原图比例自适应），另有左上大 / 右上大 / 右一竖三 |
+| 版式卡片 | 用 `egui::Painter` 直接画几何线框，不依赖任何图片资源 |
+| 画幅 | 1:1 / 3:4 / 4:5 / 9:16 / 16:9 / 竖长图 / 横长图 |
+| 参数 | 外边距、格间距、圆角、底色（6 色快选） |
+| 填图 | 点底部胶片条依次填入空格；每格独立记录 `zoom` / `pan` / `rot`；缩略图右上角显示序号角标 |
+| 导出 | 后台线程按原图渲染，固定画幅 4096px、长图 2000px，文件名 `拼图.jpg`（重名自动加序号） |
+
+拼图不写入单图的裁切索引，导出的成品也不会被再次扫描成输入照片。
+
 ### 品牌标识
 自动从 EXIF 的 `Make` / `Model` 识别 20 家：Nikon、Sony、Canon、Fujifilm、Panasonic、Leica、Hasselblad、Olympus、Pentax、Ricoh、Sigma、Xiaomi、vivo、OPPO、Huawei、Honor、Samsung、DJI、Apple 等。
 样式：**徽章**（彩色方块）/ **字标**（品牌字图）/ **红点**（Leica 可乐标）/ 自动。位置：左 / 右 / 居中。
@@ -186,6 +201,7 @@ cd rust\ui; cargo build --release
 rust/
   src/
     render.rs      渲染核：mat / strip / float / overlay / side / corner / inset / panel / poster 九种版式、品牌标识、圆角与投影、模糊、色卡取色
+    collage.rs     多图拼图：14 种版式、画幅与间距、cover 裁切 + zoom/pan/rot、圆角贴图（fast_image_resize）
     meta.rs        EXIF 解析：机型 / 镜头 / 光圈 / 快门 / ISO / 作者 / 日期 / GPS，格式化输出
     embed.rs       可恢复导出：尾部索引 + 内嵌原图 / 裁切索引
     embedded.rs    构建脚本生成的素材表（品牌字标 + 示例图，include_bytes! 内嵌）
@@ -193,6 +209,7 @@ rust/
   ui/
     build.rs       把 assets/app.ico 编进 exe 资源（windres），设置文件图标
     src/main.rs    App 状态、设置持久化、快捷键、拖放、撤销栈
+    src/collage_ui.rs  拼图工作台：版式线框卡片、参数面板、画布缓存、后台导出
     src/cache.rs   预览 / 缩略图 / 胶片条 / float 底图缓存
     src/export.rs  后台导出线程
     src/theme.rs   调色板与基础控件（胶囊按钮 / 折叠卡片 / 顶栏）

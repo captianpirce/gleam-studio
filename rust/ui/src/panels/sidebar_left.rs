@@ -2,6 +2,10 @@
 
 impl App {
     fn ui_left(&mut self, ctx: &egui::Context, p: Pal) {
+        // 拼图工作台有自己的左栏
+        if self.mode == WorkspaceMode::Collage {
+            return self.ui_left_collage(ctx, p);
+        }
         // ---------------- 左栏：模板卡片 ----------------
         egui::SidePanel::left("tpl")
             .exact_width(222.0)

@@ -7,8 +7,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use eframe::egui;
+mod collage_ui;
 mod theme;
 mod util;
+
+use collage_ui::{CollageState, WorkspaceMode};
 
 use image::RgbImage;
 use yingkuang_core::{embed, exif_write, meta, render};
@@ -277,6 +280,12 @@ struct App {
     export_done_flag: bool,
     shot_path: Option<String>,
     shot_frame: u32,
+    /// 当前工作台：相框 / 拼图（顶栏切换，状态互不影响）
+    mode: WorkspaceMode,
+    /// 拼图工作台状态（切到相框再切回来不丢）
+    collage: CollageState,
+    /// 拼图后台导出回传的消息（UI 每帧取走一次）
+    collage_status: Arc<std::sync::Mutex<String>>,
 }
 
 /// 资源目录探测：优先 exe 同级的 source/logo_png，其次几个常见相对位置
@@ -313,7 +322,7 @@ impl App {
         let tpl_idx = tpls.iter().position(|(k, _)| *k == want).unwrap_or(0);
         let module = tpl_module(&tpls[tpl_idx].0).to_string();
 
-        Self {
+        let mut app = Self {
             ctx_render: render::Ctx {
                 bold: render::load_font(r"C:\Windows\Fonts\msyhbd.ttc"),
                 reg: render::load_font(r"C:\Windows\Fonts\msyh.ttc"),
@@ -421,7 +430,31 @@ impl App {
             export_done_flag: false,
             shot_path: std::env::var("YK_SHOT").ok(),
             shot_frame: 0,
+            mode: if std::env::var("YK_MODE").map(|v| v == "collage").unwrap_or(false) {
+                WorkspaceMode::Collage
+            } else {
+                WorkspaceMode::Frame
+            },
+            collage: CollageState::default(),
+            collage_status: Arc::new(std::sync::Mutex::new(String::new())),
+        };
+        // 自动化验证：指定版式 / 把前几张照片直接填进格子
+        if let Ok(lid) = std::env::var("YK_COLLAGE_LAYOUT") {
+            if !lid.trim().is_empty() {
+                app.collage.set_layout(lid.trim());
+            }
         }
+        if std::env::var("YK_COLLAGE_AUTOFILL").is_ok() {
+            let n = if app.collage.cfg.aspect.is_long() {
+                app.files.len().min(9)
+            } else {
+                app.files.len().min(app.collage.slots.len())
+            };
+            for i in 0..n {
+                app.collage.put_in_empty(i);
+            }
+        }
+        app
     }
 
     /// 把当前模板的参数同步到右栏控件（切模板必须调用，否则 UI 旧值会覆盖模板）
@@ -1004,6 +1037,19 @@ impl eframe::App for App {
                 self.redo();
             }
         }
+        // Ctrl+1 / Ctrl+2 切换工作台
+        let (c1, c2) = ctx.input(|i| {
+            (
+                i.modifiers.command && i.key_pressed(egui::Key::Num1),
+                i.modifiers.command && i.key_pressed(egui::Key::Num2),
+            )
+        });
+        if c1 {
+            self.mode = WorkspaceMode::Frame;
+        }
+        if c2 {
+            self.mode = WorkspaceMode::Collage;
+        }
         if co && !typing {
             if let Some(dir) = rfd::FileDialog::new()
                 .set_title("选择照片文件夹")
@@ -1021,8 +1067,12 @@ impl eframe::App for App {
                 }
             }
         }
-        if ce && !typing && self.export_job.is_none() {
-            self.do_export(false);
+        if ce && !typing {
+            if self.mode == WorkspaceMode::Collage {
+                self.do_export_collage(ctx);
+            } else if self.export_job.is_none() {
+                self.do_export(false);
+            }
         }
 
         // 拖放：文件夹 → 整目录；图片 → 单张
@@ -1143,6 +1193,14 @@ impl eframe::App for App {
         }
 
         self.poll_export(ctx);
+        // 拼图后台导出完成后回传的消息
+        {
+            let mut m = self.collage_status.lock().unwrap();
+            if !m.is_empty() {
+                self.status = m.clone();
+                m.clear();
+            }
+        }
         if self.settings_dirty && self.last_save.elapsed().as_millis() > 500 {
             self.save_settings();
             self.settings_dirty = false;
@@ -1183,8 +1241,12 @@ impl eframe::App for App {
             && !self.status.starts_with("开始导出") && !self.status.starts_with("已导出")
             && self.status != "没有可导出的照片" && !self.export_done_flag {
             self.export_done_flag = true;
-            let only = std::env::var("YK_EXPORT_CUR").is_ok();
-            self.do_export(only);
+            if self.mode == WorkspaceMode::Collage {
+                self.do_export_collage(ctx);
+            } else {
+                let only = std::env::var("YK_EXPORT_CUR").is_ok();
+                self.do_export(only);
+            }
         }
 
         // 切换照片时复位缩放与平移

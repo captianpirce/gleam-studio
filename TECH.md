@@ -556,3 +556,80 @@ cd rust\ui;   cargo build --release
 ### 16.4 自定义能力覆盖范围
 
 `off_model/param/sub/logo`（拖动）、`scale_*`（字号 / 图标倍率）、`show` 七项开关、`ov_*` 文字覆写在**全部**版式生效（mat / strip / float / overlay / side / corner / inset / panel / poster）。文字块统一走 `draw_text_block()`（panel / poster 共用），自带横向 `fit_size` + `truncate_to` 与纵向底边界，放不下整行跳过而不是被裁一半。拖动限幅 ±50%，滑条范围 ±40%。
+
+---
+
+## 17. 多图拼图（collage.rs / collage_ui.rs）
+
+与单图相框**完全解耦**：`render.rs` 一行未改，拼图有独立的数据结构、渲染函数与 UI 工作台，靠顶栏「相框 | 拼图」切换（`Ctrl+1` / `Ctrl+2`）。
+
+### 17.1 数据结构
+
+```rust
+pub enum CollageAspect { Square1x1, Portrait3x4, Portrait4x5, Story9x16,
+                         Landscape16x9, LongVertical, LongHorizontal }
+pub struct SlotRect { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }   // 归一化 0..1
+pub struct CollageLayout { pub id: String, pub name: String, pub group: String,
+                           pub slots: Vec<SlotRect> }
+pub struct CollageSlotState { pub photo_idx: Option<usize>, pub pan: (f32, f32),
+                              pub zoom: f32, pub rot: u8 }               // zoom 1.0..4.0, rot 0..=3
+pub struct CollageConfig { pub aspect: CollageAspect, pub outer_pad: f32,
+                           pub gutter: f32, pub radius: f32, pub bg_color: [u8; 3] }
+```
+
+### 17.2 内置版式（14 个）
+
+| 分组 | id | 说明 |
+|---|---|---|
+| 2 图 | `c2-lr` / `c2-tb` / `c2-l1` | 左右等分 / 上下等分 / 左大右小 2:1 |
+| 3 图 | `c3-cols` / `c3-l1-r2` / `c3-t1-b2` / `c3-r1` | 三列 / 左一右二 / 上一下二 / 右一竖三 |
+| 4 图 | `c4-grid` / `c4-l1-r3` / `c2-l2` | 2×2 / 左一右三 / 左上大 |
+| 6 图 | `c6-3x2` | 3 列 2 行 |
+| 9 图 | `c9-grid` | 3×3 |
+| 长图 | `long-v` / `long-h` | 竖拼 / 横拼，按原图比例自适应 |
+
+### 17.3 画布几何
+
+固定画幅：
+
+```
+min_side = min(target_w, target_h)
+pad      = round(min_side * outer_pad / 100)
+gut      = round(min_side * gutter  / 100)
+inner_w  = target_w - 2*pad,  inner_h = target_h - 2*pad
+第 i 格  sx = pad + s.x*inner_w + gut/2      （内部缝隙由 gutter 平分）
+         sy = pad + s.y*inner_h + gut/2
+         sw = s.w*inner_w - gut,  sh = s.h*inner_h - gut
+radius_px = round(min(target_w, target_h) * radius / 100)
+```
+
+`target_long_edge` 只决定最长边像素（预览 1200、导出 4096），内部比例全用相对量，所以预览与导出完全同构。
+
+长图（`long-v` / `long-h`）不用 `slots` 的归一化矩形，改用累计布局：
+
+```
+n 张图 → 统一宽 inner_w（竖拼）或统一高 inner_h（横拼）
+每段高 hi = inner_w * img_h / img_w         （竖拼，横拼同理）
+total = Σhi + gut*(n-1)
+canvas = (inner_w + 2*pad) × (total + 2*pad)
+```
+
+圆角只作用于首段与末段的两侧外角（`round_corners_rect` 按位置挑角），中间接缝保持直角 —— 视觉上是一整条带，而不是一节一节。
+
+### 17.4 单格绘制
+
+```
+1) rot：rotate90 / 180 / 270（u8 → 逆时针 90° 的倍数）
+2) cover：先按 zoom 放大源图，再以 pan 的百分比为偏移居中裁到目标宽高比（永不露白）
+3) resize：fast_image_resize 5 的 Convolution(Lanczos3) 从源矩形直接缩到 sw×sh
+4) paste：按 radius_px 生成抗锯齿圆角 mask（只在四角算 alpha），贴入目标矩形
+空位 → 填 [236,236,239] 浅灰占位
+```
+
+### 17.5 UI 工作台
+
+- `CollageState { layout_id, slots, cfg, dirty, selected, tex, tex_key, cache, out_size }`，`cache: HashMap<usize, Arc<DynamicImage>>` 按文件索引缓存解码结果（长边 >1400 先缩），换目录时 `purge_cache()`。
+- 画布只渲 `target_long_edge = 1200` 的预览，用 `signature()`（版式 | 画幅 | 间距 | 圆角 | 底色 | 每格 photo/pan/zoom/rot）做键，`dirty || tex.is_none()` 才重渲染并 `load_texture("collage")`。
+- 版式卡片用 `LayoutGlyph`：`bars: &[(f32,f32,f32,f32)]` 归一化矩形，`draw_glyph()` 先铺 `p.track` 圆角底，再按 bars 填白/深色块，选中态换 `ACCENT` —— 零图片资源，60×60 卡片。
+- 导出 `do_export_collage()`：后台线程 `image::open` 原图 → `render_collage`（固定画幅 4096、长图 2000）→ `RgbImage::save`，复用 `uniq_out(dir, "拼图", "jpg")` 防重名，结果写 `Arc<Mutex<String>>` 由主线程读进状态栏。**不写 `embed.rs` 的裁切索引**（那是单图相框的能力）。
+- `util.rs::scan_dir` 过滤 `stem.starts_with("拼图")`，避免成品被当输入二次拼接（与 `_framed` 同理）。

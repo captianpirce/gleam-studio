@@ -35,6 +35,32 @@ impl App {
                     ui.label(egui::RichText::new("FRAME STUDIO").size(9.0).color(p.mute));
                 });
 
+                // 中央：相框 / 拼图 工作台切换（Ctrl+1 / Ctrl+2）
+                let seg = egui::vec2(148.0, 28.0);
+                let mut mid = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(egui::Rect::from_center_size(
+                            egui::pos2(full.center().x, full.min.y + 31.0),
+                            seg))
+                        .layout(egui::Layout::left_to_right(egui::Align::Center)));
+                mid.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(4.0, 0.0);
+                    if chip_btn(ui, p, "相框", self.mode == WorkspaceMode::Frame, 11.0,
+                                egui::vec2(66.0, 26.0))
+                        .on_hover_text("单图相框（Ctrl+1）")
+                        .clicked()
+                    {
+                        self.mode = WorkspaceMode::Frame;
+                    }
+                    if chip_btn(ui, p, "拼图", self.mode == WorkspaceMode::Collage, 11.0,
+                                egui::vec2(66.0, 26.0))
+                        .on_hover_text("多图拼图（Ctrl+2）")
+                        .clicked()
+                    {
+                        self.mode = WorkspaceMode::Collage;
+                    }
+                });
+
                 // 右侧：功能按钮 + 窗口按钮
                 let mut right = ui.new_child(
                     egui::UiBuilder::new()
@@ -63,7 +89,11 @@ impl App {
                         self.settings_dirty = true;
                     }
                     ui.add_space(6.0);
-                    if pill(ui, p, "导出全部", true, 88.0).clicked() {
+                    if self.mode == WorkspaceMode::Collage {
+                        if pill(ui, p, "导出拼图", true, 88.0).clicked() {
+                            self.do_export_collage(ctx);
+                        }
+                    } else if pill(ui, p, "导出全部", true, 88.0).clicked() {
                         self.do_export(false);
                     }
                     if pill(ui, p, "打开文件夹", false, 88.0).clicked() {

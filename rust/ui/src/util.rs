@@ -437,7 +437,9 @@ pub fn scan_dir(dir: &std::path::Path) -> Vec<PathBuf> {
                     let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
                     let is_out = stem.ends_with("_framed")
                         || (stem.contains("_framed-")
-                            && stem.rsplit('_').next().map(|t| t.starts_with("framed")).unwrap_or(false));
+                            && stem.rsplit('_').next().map(|t| t.starts_with("framed")).unwrap_or(false))
+                        // 拼图导出的成品同目录保存，也不要当输入
+                        || stem.starts_with("拼图");
                     ok_ext && !is_out
                 })
                 .collect()

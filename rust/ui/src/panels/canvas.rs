@@ -2,6 +2,9 @@
 
 impl App {
     fn ui_bottom(&mut self, ctx: &egui::Context, p: Pal) {
+        if self.mode == WorkspaceMode::Collage {
+            return self.ui_bottom_collage(ctx, p);
+        }
         // ---------------- 底部：胶片条 ----------------
         if !self.files.is_empty() {
             egui::TopBottomPanel::bottom("film")
@@ -86,6 +89,9 @@ impl App {
 
 impl App {
     fn ui_canvas(&mut self, ctx: &egui::Context, p: Pal) {
+        if self.mode == WorkspaceMode::Collage {
+            return self.ui_canvas_collage(ctx, p);
+        }
         // ---------------- 中间：预览 + 状态行 ----------------
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(p.bg).inner_margin(egui::Margin::symmetric(16, 12)))

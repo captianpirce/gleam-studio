@@ -16,6 +16,8 @@ impl App {
         self.hi_at = None;
         self.preview = None;
         self.auto_fit_for = None;
+        // 换了目录 / 重扫后，拼图里存的文件下标全部失效
+        self.collage.purge_cache();
     }
 
     fn meta_for(&self, path: &std::path::Path) -> meta::Meta {
