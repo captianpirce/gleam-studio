@@ -25,6 +25,15 @@ fonts/*.otf
 fonts/*.TTF
 fonts/*.OTF
 
+# ---- Android 构建产物（源码入仓，产物不入仓） ----
+android/app/build/
+android/build/
+android/.gradle/
+android/local.properties
+android/app/src/main/jniLibs/
+android/app/src/main/assets/logo_png/
+android/app/src/main/assets/stickers/
+
 # ---- 其它 ----
 *.log
 *.bak

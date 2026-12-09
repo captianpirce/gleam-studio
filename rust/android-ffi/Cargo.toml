@@ -1,0 +1,23 @@
+[package]
+name = "gleam-android-ffi"
+version = "2.1.0"
+edition = "2021"
+
+[lib]
+name = "gleam_android"
+crate-type = ["cdylib"]
+
+[dependencies]
+gleam-core = { path = "../core" }
+jni = "0.21"
+image = "0.25"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rayon = "1"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

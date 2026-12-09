@@ -765,6 +765,9 @@ fn fallback_emoji_font() -> Option<&'static FontArc> {
         for path in [
             r"C:\Windows\Fonts\seguiemj.ttf",
             r"C:\Windows\Fonts\seguisym.ttf",
+            "/system/fonts/NotoColorEmoji.ttf",
+            "/system/fonts/NotoSansSymbols-Regular-Subsetted.ttf",
+            "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
         ] {
             if let Ok(buf) = std::fs::read(path) {
                 if let Ok(fv) = FontVec::try_from_vec_and_index(buf, 0) {

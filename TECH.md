@@ -561,7 +561,7 @@ cd rust;      cargo build --release -p gleam-ui
 
 ## 17. 多图拼图（collage.rs / collage_ui.rs）
 
-与单图相框**完全解耦**：`render.rs` 一行未改，拼图有独立的数据结构、渲染函数与 UI 工作台，靠顶栏「相框 | 拼图 | 修图」切换（`Ctrl+1` / `Ctrl+2`）。
+与单图相框**完全解耦**：`render.rs` 一行未改，拼图有独立的数据结构、渲染函数与 UI 工作台，靠顶栏「相框 | 拼图」切换（`Ctrl+1` / `Ctrl+2`）。
 
 ### 17.1 数据结构
 
