@@ -6,19 +6,31 @@ impl App {
         if self.mode == WorkspaceMode::Collage {
             return self.ui_left_collage(ctx, p);
         }
+        if self.mode == WorkspaceMode::Develop {
+            return self.ui_left_develop(ctx, p);
+        }
         // ---------------- 左栏：模板卡片 ----------------
         egui::SidePanel::left("tpl")
-            .exact_width(222.0)
+            .exact_width(248.0)
             .resizable(false)
-            .frame(egui::Frame::NONE.fill(p.bg).inner_margin(egui::Margin::symmetric(18, 12)))
+            .frame(egui::Frame::NONE.fill(p.surface).inner_margin(egui::Margin::symmetric(14, 12)))
             .show(ctx, |ui| {
+                let panel_rect = ui.max_rect();
+                ui.painter().line_segment(
+                    [egui::pos2(panel_rect.right() + 14.0, panel_rect.top() - 12.0),
+                     egui::pos2(panel_rect.right() + 14.0, panel_rect.bottom() + 12.0)],
+                    egui::Stroke::new(1.0_f32, p.line),
+                );
                 self.ensure_thumbs(ctx);
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("模板").size(10.0).color(p.mute));
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), 24.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                    ui.label(egui::RichText::new("模板").size(11.0).color(p.dim));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let te = ui.add_sized([92.0, 18.0],
+                        let te = ui.add_sized([116.0, 22.0],
                                      egui::TextEdit::singleline(&mut self.filter)
-                                         .hint_text("搜索").font(egui::FontId::proportional(10.0)));
+                                         .hint_text("搜索模板").font(egui::FontId::proportional(10.5)));
                         if self.filter_focus {
                             te.request_focus();
                             self.filter_focus = false;

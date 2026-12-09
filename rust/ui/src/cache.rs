@@ -10,14 +10,16 @@ impl App {
         self.thumb_src = None;
         self.preview_src = None;
         self.preview_fast = None;
+        self.preview_rx = None;
+        self.preview_gen = self.preview_gen.wrapping_add(1);
         self.float_cache = None;
         self.float_cache_fast = None;
         self.need_hi_res = false;
         self.hi_at = None;
         self.preview = None;
+        self.raw_tex = None;
+        self.raw_for = None;
         self.auto_fit_for = None;
-        // 换了目录 / 重扫后，拼图里存的文件下标全部失效
-        self.collage.purge_cache();
     }
 
     fn meta_for(&self, path: &std::path::Path) -> meta::Meta {
@@ -56,7 +58,7 @@ impl App {
                 },
                 // 没有照片时用占位样片：优先 assets/sample.jpg，其次编译期内嵌副本
                 None => match sample_rgb() {
-                    Some(i) => (i, yingkuang_core::meta::Meta::default()),
+                    Some(i) => (i, gleam_core::meta::Meta::default()),
                     None => return,
                 },
             };
@@ -104,7 +106,7 @@ impl App {
             // 1500px 高清档 + 720px 交互档各缩放一次；之后每帧只 clone Arc，不再整图拷贝
             self.src_w = full.width();
             self.src_h = full.height();
-            let big = std::sync::Arc::new(fit_max(&full, 1500));
+            let big = std::sync::Arc::new(fit_max(&full, self.preview_max_side.max(720)));
             let quick = std::sync::Arc::new(fit_max(&full, 720));
             self.preview_src = Some((self.file_idx, big, path.to_string_lossy().to_string()));
             self.preview_fast = Some((self.file_idx, quick));
@@ -194,7 +196,7 @@ impl App {
             if let Ok(mut f) = std::fs::OpenOptions::new()
                 .create(true)
                 .append(true)
-                .open(std::env::temp_dir().join("yingkuang_perf.txt"))
+                .open(std::env::temp_dir().join("gleam_perf.txt"))
             {
                 use std::io::Write as _;
                 let _ = writeln!(
@@ -207,6 +209,117 @@ impl App {
             }
         }
         self.auto_fit_orientation();
+    }
+
+
+    /// 轮询后台线程完成的高清预览帧：版本号过期直接丢弃，不卡 UI 主线程
+    fn poll_hi_preview(&mut self, ctx: &egui::Context) {
+        let mut latest: Option<(u64, RgbImage, String, String)> = None;
+        let mut disconnected = false;
+        if let Some(rx) = &self.preview_rx {
+            loop {
+                match rx.try_recv() {
+                    Ok(item) => latest = Some(item),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        ctx.request_repaint();
+                        break;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if disconnected {
+            self.preview_rx = None;
+        }
+        if let Some((gen, disp, orient_label, status)) = latest {
+            if gen == self.preview_gen {
+                let color = egui::ColorImage::from_rgb(
+                    [disp.width() as usize, disp.height() as usize],
+                    disp.as_raw(),
+                );
+                match self.preview.as_mut() {
+                    Some(t) => t.set(color, egui::TextureOptions::LINEAR),
+                    None => {
+                        self.preview = Some(ctx.load_texture("preview", color, egui::TextureOptions::LINEAR));
+                    }
+                }
+                self.orient_label = orient_label;
+                self.status = status;
+                self.auto_fit_orientation();
+            }
+        }
+    }
+
+    /// 将 1500px 高清相框预览移交后台线程渲染（UI 主线程保持零阻塞，拖动期间过期帧自动丢弃）
+    fn spawn_hi_preview(&mut self, ctx: &egui::Context) {
+        let Some(path) = self.files.get(self.file_idx).cloned() else { return };
+        let cached = matches!(&self.preview_src, Some((i, _, _)) if *i == self.file_idx);
+        if !cached {
+            let Some(full) = load_rgb(&path) else {
+                self.status = "读不出这张图".into();
+                self.dirty = false;
+                return;
+            };
+            self.src_w = full.width();
+            self.src_h = full.height();
+            let big = std::sync::Arc::new(fit_max(&full, self.preview_max_side.max(720)));
+            let quick = std::sync::Arc::new(fit_max(&full, 720));
+            self.preview_src = Some((self.file_idx, big, path.to_string_lossy().to_string()));
+            self.preview_fast = Some((self.file_idx, quick));
+        }
+        let Some((_, img, _)) = self.preview_src.as_ref().cloned() else {
+            self.dirty = false;
+            return;
+        };
+        let Some(tpl_base) = self.template_at(self.tpl_idx) else { return };
+        let tpl = self.apply_overrides(&tpl_base);
+        let m = self.meta_for(&path);
+        let render_ctx = render::Ctx {
+            bold: self.ctx_render.bold.clone(),
+            reg: self.ctx_render.reg.clone(),
+            logo_dir: self.ctx_render.logo_dir.clone(),
+            show: self.show.clone(),
+        };
+        let src_w = self.src_w;
+        let src_h = self.src_h;
+        let fname = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+        self.preview_gen = self.preview_gen.wrapping_add(1);
+        let gen = self.preview_gen;
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.preview_rx = Some(rx);
+        self.dirty = false;
+        let ctx2 = ctx.clone();
+
+        std::thread::spawn(move || {
+            let out = render::render(&img, &m, &tpl, &render_ctx);
+            let max = 1500.0f32;
+            let (w, h) = (out.width() as f32, out.height() as f32);
+            let k = (max / w).min(max / h).min(1.0);
+            let disp = if k < 1.0 {
+                render::resize_fast(&out, (w * k) as u32, (h * k) as u32)
+            } else {
+                out
+            };
+            let orient_label = match render::orient_of(img.width(), img.height()) {
+                "portrait" => "竖图",
+                "square" => "方图",
+                _ => "横图",
+            }
+            .to_string();
+            let (mut dw, mut dh) = (src_w, src_h);
+            if dw != 0 && dh != 0 {
+                let want_portrait = orient_label == "竖图";
+                if want_portrait != (dh > dw) {
+                    std::mem::swap(&mut dw, &mut dh);
+                }
+            }
+            let status = format!("{}  ·  {}  ·  {}×{}", fname, orient_label, dw, dh);
+            let _ = tx.send((gen, disp, orient_label, status));
+            ctx2.request_repaint();
+        });
     }
 
     fn ensure_film(&mut self, ctx: &egui::Context) {
@@ -228,7 +341,7 @@ impl App {
                 use rayon::prelude::*;
                 files.par_iter().enumerate().for_each(|(pos, f)| {
                     if let Some(img) = load_rgb(f) {
-                        let t = render::resize_fast(&img, 96, 72);
+                        let t = fit_max(&img, 144);
                         let real = map.get(pos).copied().unwrap_or(pos);
                         let _ = tx.send((gen, real, t));
                     }
@@ -247,7 +360,7 @@ impl App {
                         if real >= self.files.len() {
                             continue;
                         }
-                        let color = egui::ColorImage::from_rgb([96, 72], img.as_raw());
+                        let color = egui::ColorImage::from_rgb([img.width() as usize, img.height() as usize], img.as_raw());
                         let tex = ctx.load_texture(format!("film{}-{}", gen, real), color,
                                                    egui::TextureOptions::LINEAR);
                         self.film.insert(real, tex);
@@ -274,7 +387,7 @@ fn sample_rgb() -> Option<RgbImage> {
     if let Some(p) = find_sample() {
         return load_rgb(&p);
     }
-    image::load_from_memory(yingkuang_core::embedded::SAMPLE)
+    image::load_from_memory(gleam_core::embedded::SAMPLE)
         .ok()
         .map(|i| i.to_rgb8())
 }

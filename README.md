@@ -1,4 +1,4 @@
-# 映框TT · Frame Studio
+# 拾光室 · Gleam Studio
 
 本地相框 / EXIF 水印工作台，Windows 原生 GUI。Rust 实现，单文件分发，不联网。
 
@@ -17,6 +17,8 @@
 ```
 
 ## 功能
+
+**色彩管理**：导出可选 `保持原图色域 / Display P3 / sRGB`，基于纯 Rust `moxcms` 做 16-bit 感知意图转换；JPG `APP2` 与 PNG `iCCP` 双向互通，混色域拼图自动统一到同一色域。
 
 ### 模板（内置 50 个）
 
@@ -153,21 +155,21 @@
 
 ```bash
 # 列出全部模板
-yingkuang-core --list
+gleam-core --list
 
 # 读一张照片的 EXIF
-yingkuang-core --dump DSC_0001.JPG
+gleam-core --dump DSC_0001.JPG
 
 # 单张：输入 输出 模板
-yingkuang-core in.jpg out.jpg --tpl classic
+gleam-core in.jpg out.jpg --tpl classic
 
 # 批量（输出目录）
-yingkuang-core -i 输入目录 -o 输出目录 -t classic
+gleam-core -i 输入目录 -o 输出目录 -t classic
 
 # 隐藏部分信息 / 导出并内嵌原图 / 从成品取回原图
-yingkuang-core in.jpg out.jpg --tpl ratio-blur --hide "gps,date"
-yingkuang-core in.jpg out.jpg -t classic --embed
-yingkuang-core out.jpg --restore restored.jpg
+gleam-core in.jpg out.jpg --tpl ratio-blur --hide "gps,date"
+gleam-core in.jpg out.jpg -t classic --embed
+gleam-core out.jpg --restore restored.jpg
 ```
 
 ## 构建
@@ -179,17 +181,17 @@ yingkuang-core out.jpg --restore restored.jpg
 . .\toolchain\env.ps1
 
 # 渲染核 CLI
-cd rust; cargo clippy --release --all-targets; cargo build --release
+cd rust; cargo clippy --release --workspace --all-targets; cargo build --release --workspace
 
 # GUI（eframe / egui）
-cd rust\ui; cargo build --release
+cd rust; cargo build --release --workspace   # 或 -p gleam-ui 只编界面
 ```
 
-产物：`rust\target\release\yingkuang-core.exe`、`rust\ui\target\release\yingkuang-ui.exe`。
+产物：`rust\target\release\gleam-core.exe`、`rust\ui\target\release\gleam-ui.exe`。
 
 ## 绿色版（免安装）
 
-`dist\映框TT-v1.3.1-win64.zip`（约 7.5 MB）解压到任意目录，双击 `映框TT.exe` 即可使用，不写注册表、不建系统服务、不需要管理员权限。
+`dist\拾光室-v1.3.1-win64.zip`（约 7.5 MB）解压到任意目录，双击 `拾光室.exe` 即可使用，不写注册表、不建系统服务、不需要管理员权限。
 
 - 40 个品牌字标与示例图已**编译进 exe**，删掉 `assets/` 目录也能正常显示
 - 配置写在 exe 同级的 `settings.json` / `user_templates.json`（便携，跟随文件夹走）

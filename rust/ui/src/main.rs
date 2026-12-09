@@ -1,4 +1,4 @@
-//! 映框TT · Rust GUI（egui）
+//! 拾光室 · Rust GUI（egui）
 #![windows_subsystem = "windows"]
 
 
@@ -8,16 +8,20 @@ use std::sync::Arc;
 
 use eframe::egui;
 mod collage_ui;
+mod develop_ui;
+mod shortcuts;
 mod theme;
 mod util;
 
 use collage_ui::{CollageState, WorkspaceMode};
+use develop_ui::DevelopState;
+use shortcuts::{ShortcutAction, ShortcutsConfig};
 
 use image::RgbImage;
-use yingkuang_core::{embed, exif_write, meta, render};
+use gleam_core::{embed, exif_write, meta, render};
 
 use theme::{
-    chip_btn, group, hdr, pal, pill, win_btn, Pal, ACCENT, ON_ACCENT, BG, CARD, CARD_H, CARD_W, RED, SURFACE, THUMB_H,
+    chip_btn, collapsible_group, group, pal, pill, segmented_switch_3, settings_btn, theme_toggle_btn, ui_slim_slider_fine, win_btn, Pal, ACCENT, ON_ACCENT, BG, CARD, CARD_H, CARD_W, RED, SURFACE, THUMB_H,
     THUMB_W, TXT,
 };
 use util::*;
@@ -80,7 +84,40 @@ struct Settings {
     brand: Option<String>,
     #[serde(default)]
     logo_style: Option<String>,
+    #[serde(default = "def_schema_v")]
+    schema_version: u32,
+    /// 元数据保留策略：0=隐私剥离, 1=保留摄影参数去GPS, 2=完整保留（默认）
+    #[serde(default = "def_exif_mode")]
+    exif_mode: u8,
+    /// 输出色彩空间：keep / p3 / srgb
+    #[serde(default = "def_cs")]
+    output_color_space: String,
+    #[serde(default)]
+    use_default_export_dir: bool,
+    #[serde(default)]
+    default_export_dir: String,
+    /// 批量导出并发队列数（默认 6）
+    #[serde(default = "def_concurrency")]
+    export_concurrency: usize,
+    /// 主预览显示分辨率上限（默认 1280）
+    #[serde(default = "def_preview_max")]
+    preview_max_side: u32,
+    /// 拼图拖动期流畅预览分辨率（默认 760）
+    #[serde(default = "def_drag_preview")]
+    collage_drag_preview: u32,
+    #[serde(default)]
+    show_perf_overlay: bool,
+    /// 自定义快捷键配置
+    #[serde(default)]
+    shortcuts: ShortcutsConfig,
 }
+
+fn def_schema_v() -> u32 { 2 }
+fn def_exif_mode() -> u8 { 2 }
+fn def_cs() -> String { "keep".into() }
+fn def_concurrency() -> usize { 6 }
+fn def_preview_max() -> u32 { 1280 }
+fn def_drag_preview() -> u32 { 760 }
 
 fn def_lock() -> bool { true }
 
@@ -119,6 +156,16 @@ impl Default for Settings {
             logo_pos: None,
             brand: None,
             logo_style: None,
+            schema_version: def_schema_v(),
+            exif_mode: def_exif_mode(),
+            output_color_space: def_cs(),
+            use_default_export_dir: false,
+            default_export_dir: String::new(),
+            export_concurrency: def_concurrency(),
+            preview_max_side: def_preview_max(),
+            collage_drag_preview: def_drag_preview(),
+            show_perf_overlay: false,
+            shortcuts: ShortcutsConfig::default(),
         }
     }
 }
@@ -154,16 +201,51 @@ struct Snap {
     logo_style: String,
 }
 
-/// 目标文件名不覆盖已有文件：xxx_framed.jpg → xxx_framed-2.jpg …
+/// 解析设置文件路径：优先 exe 同级绿色目录；若所在目录只读（如 Program Files），自动降级到用户本地配置目录
 fn settings_path() -> std::path::PathBuf {
-    render::data_dir().join("settings.json")
+    static PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    PATH.get_or_init(|| {
+        let portable_dir = render::data_dir();
+        let probe = portable_dir.join(".gs_write_probe");
+        let writable = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&probe)
+            .is_ok();
+        let _ = std::fs::remove_file(&probe);
+        if writable {
+            return portable_dir.join("settings.json");
+        }
+        let fallback_dir = std::env::var_os("LOCALAPPDATA")
+            .or_else(|| std::env::var_os("APPDATA"))
+            .or_else(|| std::env::var_os("HOME"))
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join("GleamStudio");
+        let _ = std::fs::create_dir_all(&fallback_dir);
+        fallback_dir.join("settings.json")
+    })
+    .clone()
 }
 
+/// 读取配置：主文件缺失或 JSON 损坏时自动回退到 `.bak` 备份文件，避免异常退出丢配置
 fn load_settings() -> Settings {
-    std::fs::read_to_string(settings_path())
+    let dst = settings_path();
+    if let Some(st) = std::fs::read_to_string(&dst)
         .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+        .and_then(|s| serde_json::from_str::<Settings>(&s).ok())
+    {
+        return st;
+    }
+    let bak = dst.with_extension("json.bak");
+    if let Some(st) = std::fs::read_to_string(&bak)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Settings>(&s).ok())
+    {
+        return st;
+    }
+    Settings::default()
 }
 
 struct App {
@@ -209,6 +291,9 @@ struct App {
     preview_src: Option<(usize, std::sync::Arc<RgbImage>, String)>,
     /// 交互期用的 720px 快速源（切图时与 preview_src 一起生成）
     preview_fast: Option<(usize, std::sync::Arc<RgbImage>)>,
+    /// 后台高清预览渲染通道（(gen, img, orient_label, dw, dh, status)）
+    preview_rx: Option<std::sync::mpsc::Receiver<(u64, RgbImage, String, String)>>,
+    preview_gen: u64,
     /// float 版式底图缓存（key | 底图 | 几何）：拖文字时只重画文字层
     /// 高清档与 720px 交互档分开存，交互期的高频渲染不会把高清底图挤掉
     float_cache: Option<(String, std::sync::Arc<RgbImage>, render::FloatGeom)>,
@@ -284,8 +369,36 @@ struct App {
     mode: WorkspaceMode,
     /// 拼图工作台状态（切到相框再切回来不丢）
     collage: CollageState,
+    /// 修图工作台状态（第三独立工作台）
+    develop: DevelopState,
     /// 拼图后台导出回传的消息（UI 每帧取走一次）
     collage_status: Arc<std::sync::Mutex<String>>,
+    /// 沉浸预览模式（Tab 切换，收起左右栏与底栏）
+    immersive: bool,
+    /// 顶部非阻塞轻提示（消息 + 触发时间）
+    toast: Option<(String, std::time::Instant)>,
+    /// 参数 0.01% 微调模式（相框与拼图共用）
+    fine_tune: bool,
+    /// 设置弹窗开关（顶栏齿轮按钮）
+    dlg_settings: bool,
+    /// 设置弹窗分页：0 = 常规与导出，1 = 快捷键
+    settings_tab: u8,
+    /// 当前正在录制按键的快捷键动作
+    recording_shortcut: Option<ShortcutAction>,
+    /// 自定义快捷键配置
+    shortcuts: ShortcutsConfig,
+    /// 元数据模式：0=隐私剥离, 1=保留摄影信息去GPS, 2=完整保留（默认）
+    exif_mode: u8,
+    /// 输出色彩空间（keep / p3 / srgb）
+    output_color_space: String,
+    use_default_export_dir: bool,
+    default_export_dir: String,
+    export_concurrency: usize,
+    preview_max_side: u32,
+    collage_drag_preview: u32,
+    show_perf_overlay: bool,
+    last_export_dir: Option<PathBuf>,
+    last_export_errors: String,
 }
 
 /// 资源目录探测：优先 exe 同级的 source/logo_png，其次几个常见相对位置
@@ -297,6 +410,12 @@ impl App {
             fonts.font_data.insert("cjk".into(), Arc::new(egui::FontData::from_owned(data)));
             fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0, "cjk".into());
             fonts.families.entry(egui::FontFamily::Monospace).or_default().push("cjk".into());
+        }
+        // 挂载 Windows Emoji 字体回退，解决拼图文字输入框中表情显示为方框（豆腐块）的问题
+        if let Ok(data) = std::fs::read(r"C:\Windows\Fonts\seguiemj.ttf") {
+            fonts.font_data.insert("emoji".into(), Arc::new(egui::FontData::from_owned(data)));
+            fonts.families.entry(egui::FontFamily::Proportional).or_default().push("emoji".into());
+            fonts.families.entry(egui::FontFamily::Monospace).or_default().push("emoji".into());
         }
         cc.egui_ctx.set_fonts(fonts);
 
@@ -344,6 +463,8 @@ impl App {
             thumb_src: None,
             preview_src: None,
             preview_fast: None,
+            preview_rx: None,
+            preview_gen: 0,
             float_cache: None,
             float_cache_fast: None,
             interacting: false,
@@ -436,7 +557,25 @@ impl App {
                 WorkspaceMode::Frame
             },
             collage: CollageState::default(),
+            develop: DevelopState::default(),
             collage_status: Arc::new(std::sync::Mutex::new(String::new())),
+            immersive: false,
+            toast: None,
+            fine_tune: false,
+            dlg_settings: false,
+            settings_tab: 0,
+            recording_shortcut: None,
+            shortcuts: st.shortcuts.clone(),
+            exif_mode: st.exif_mode.min(2),
+            output_color_space: st.output_color_space.clone(),
+            use_default_export_dir: st.use_default_export_dir,
+            default_export_dir: st.default_export_dir.clone(),
+            export_concurrency: st.export_concurrency.clamp(1, 16),
+            preview_max_side: st.preview_max_side.clamp(720, 2560),
+            collage_drag_preview: st.collage_drag_preview.clamp(480, 1200),
+            show_perf_overlay: st.show_perf_overlay,
+            last_export_dir: None,
+            last_export_errors: String::new(),
         };
         // 自动化验证：指定版式 / 把前几张照片直接填进格子
         if let Ok(lid) = std::env::var("YK_COLLAGE_LAYOUT") {
@@ -445,16 +584,512 @@ impl App {
             }
         }
         if std::env::var("YK_COLLAGE_AUTOFILL").is_ok() {
+            app.collage.set_files(app.files.clone());
             let n = if app.collage.cfg.aspect.is_long() {
-                app.files.len().min(9)
+                app.collage.files.len().min(9)
             } else {
-                app.files.len().min(app.collage.slots.len())
+                app.collage.files.len().min(app.collage.slots.len())
             };
             for i in 0..n {
                 app.collage.put_in_empty(i);
             }
         }
         app
+    }
+
+    pub fn show_toast(&mut self, msg: impl Into<String>) {
+        let m = msg.into();
+        self.status = m.clone();
+        self.toast = Some((m, std::time::Instant::now()));
+    }
+
+    fn ui_toast(&mut self, ctx: &egui::Context, p: Pal) {
+        let Some((msg, t0)) = self.toast.clone() else { return; };
+        let elapsed = t0.elapsed().as_secs_f32();
+        if elapsed > 2.6 {
+            self.toast = None;
+            return;
+        }
+        let alpha = if elapsed < 0.16 {
+            elapsed / 0.16
+        } else if elapsed > 2.2 {
+            ((2.6 - elapsed) / 0.4).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        ctx.request_repaint();
+        egui::Area::new(egui::Id::new("top_toast"))
+            .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 68.0))
+            .interactable(false)
+            .show(ctx, |ui| {
+                egui::Frame::NONE
+                    .fill(p.card.gamma_multiply(0.95 * alpha))
+                    .stroke(egui::Stroke::new(1.0_f32, ACCENT.gamma_multiply(0.75 * alpha)))
+                    .corner_radius(16.0)
+                    .inner_margin(egui::Margin::symmetric(16, 7))
+                    .show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new(msg)
+                                .size(11.0)
+                                .color(p.txt.gamma_multiply(alpha)),
+                        );
+                    });
+            });
+    }
+
+
+    /// 全局设置弹窗（顶栏齿轮入口：常规与导出 / 快捷键自定义）
+    fn ui_settings_dialog(&mut self, ctx: &egui::Context, p: Pal) {
+        if !self.dlg_settings {
+            self.recording_shortcut = None;
+            return;
+        }
+        // 正在录制快捷键时：Esc 仅取消录制，其他任意按键写入绑定
+        if let Some(target_act) = self.recording_shortcut {
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.recording_shortcut = None;
+            } else if let Some(kb) = ctx.input(shortcuts::capture_pressed) {
+                let conflict = self.shortcuts.set_binding(target_act, kb.clone());
+                self.recording_shortcut = None;
+                self.settings_dirty = true;
+                if let Some(old_lbl) = conflict {
+                    self.show_toast(format!(
+                        "「{}」已设为 {}（原「{}」冲突已解除）",
+                        target_act.label(),
+                        kb.display(),
+                        old_lbl
+                    ));
+                } else {
+                    self.show_toast(format!("「{}」已设为 {}", target_act.label(), kb.display()));
+                }
+            }
+        } else if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.dlg_settings = false;
+            return;
+        }
+        let mut open = self.dlg_settings;
+        egui::Window::new("设置")
+            .id(egui::Id::new("settings_dialog"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .fixed_size(egui::vec2(456.0, 500.0))
+            .frame(
+                egui::Frame::NONE
+                    .fill(p.surface)
+                    .stroke(egui::Stroke::new(1.0_f32, p.border))
+                    .corner_radius(14.0)
+                    .inner_margin(egui::Margin::symmetric(18, 14)),
+            )
+            .show(ctx, |ui| {
+                // 顶部分页胶囊：常规与导出 | 快捷键
+                ui.horizontal(|ui| {
+                    if chip_btn(ui, p, "常规与导出", self.settings_tab == 0, 10.5, egui::vec2(100.0, 26.0)).clicked() {
+                        self.settings_tab = 0;
+                        self.recording_shortcut = None;
+                    }
+                    if chip_btn(ui, p, "快捷键自定义", self.settings_tab == 1, 10.5, egui::vec2(108.0, 26.0)).clicked() {
+                        self.settings_tab = 1;
+                    }
+                });
+                ui.add_space(8.0);
+
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        if self.settings_tab == 1 {
+                            group(ui, p, "自定义键盘快捷键", |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        egui::RichText::new("点击右侧按键胶囊后直接按下新组合键（Esc 取消录制）")
+                                            .size(9.5)
+                                            .color(p.mute),
+                                    );
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        if chip_btn(ui, p, "全部恢复默认", false, 9.5, egui::vec2(86.0, 22.0)).clicked() {
+                                            self.shortcuts = ShortcutsConfig::default();
+                                            self.recording_shortcut = None;
+                                            self.settings_dirty = true;
+                                            self.show_toast("已将全部快捷键恢复为默认");
+                                        }
+                                    });
+                                });
+                                ui.add_space(6.0);
+                                for &act in ShortcutAction::ALL {
+                                    let is_rec = self.recording_shortcut == Some(act);
+                                    let cur = self.shortcuts.get(act).clone();
+                                    let def = act.default_binding();
+                                    let modified = cur != def;
+                                    ui.horizontal(|ui| {
+                                        ui.label(egui::RichText::new(act.label()).size(10.5).color(p.txt));
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            if modified {
+                                                if chip_btn(ui, p, "重置", false, 9.0, egui::vec2(38.0, 22.0))
+                                                    .on_hover_text(format!("恢复默认：{}", def.display()))
+                                                    .clicked()
+                                                {
+                                                    self.shortcuts.set_binding(act, def);
+                                                    self.recording_shortcut = None;
+                                                    self.settings_dirty = true;
+                                                }
+                                            }
+                                            let btn_txt = if is_rec {
+                                                "请按下快捷键…".to_string()
+                                            } else {
+                                                cur.display()
+                                            };
+                                            if chip_btn(ui, p, &btn_txt, is_rec, 9.5, egui::vec2(106.0, 22.0)).clicked() {
+                                                self.recording_shortcut = if is_rec { None } else { Some(act) };
+                                            }
+                                        });
+                                    });
+                                    ui.add_space(3.0);
+                                }
+                            });
+                            return;
+                        }
+                        // 1) 隐私与元数据
+                        group(ui, p, "隐私与元数据（EXIF）", |ui| {
+                            ui.horizontal(|ui| {
+                                for (v, label, tip) in [
+                                    (2u8, "完整保留（默认）", "保留原图全部 EXIF（含相机、镜头、曝光与 GPS）"),
+                                    (1u8, "保留摄影信息", "保留相机/镜头/曝光参数，自动剥离 GPS 定位"),
+                                    (0u8, "隐私模式", "剥离全部 EXIF / GPS / XMP 元数据"),
+                                ] {
+                                    let sel = self.exif_mode == v;
+                                    if chip_btn(ui, p, label, sel, 10.0, egui::vec2(106.0, 24.0))
+                                        .on_hover_text(tip)
+                                        .clicked()
+                                    {
+                                        self.exif_mode = v;
+                                        if v == 0 && self.restore_mode == 2 {
+                                            self.restore_mode = 0;
+                                            self.show_toast("已开启隐私模式，并自动关闭「内嵌原图」防隐私泄露");
+                                        }
+                                        self.settings_dirty = true;
+                                    }
+                                }
+                            });
+                            ui.add_space(4.0);
+                            let desc = match self.exif_mode {
+                                0 => "导出成品将完全清除 EXIF、GPS 与 XMP；同时自动禁用「内嵌原图」以防原文件携带定位信息。",
+                                1 => "保留相机型号、焦段、光圈快门等摄影参数，自动移除 GPS 经纬度。",
+                                _ => "默认模式：完整保留原图 EXIF 元数据（含定位与拍摄时间）。",
+                            };
+                            ui.label(egui::RichText::new(desc).size(9.5).color(p.mute));
+                        });
+                        ui.add_space(8.0);
+
+                        // 1.5) 色彩管理
+                        group(ui, p, "色彩管理（导出色彩空间）", |ui| {
+                            ui.horizontal(|ui| {
+                                for (k, label, tip) in [
+                                    ("keep", "保持原图色域", "零损耗：原样透传照片自带 ICC，sRGB 照片仍是 sRGB，P3 照片仍是 P3"),
+                                    ("p3", "Display P3", "广色域：适合 iPhone / Mac / 新款显示器，色彩更艳，老设备会略偏"),
+                                    ("srgb", "sRGB", "通用：全平台一致，发到任何网站都不偏色"),
+                                ] {
+                                    let sel = self.output_color_space == k;
+                                    if chip_btn(ui, p, label, sel, 10.0, egui::vec2(104.0, 24.0))
+                                        .on_hover_text(tip)
+                                        .clicked()
+                                    {
+                                        self.output_color_space = k.to_string();
+                                        self.settings_dirty = true;
+                                    }
+                                }
+                            });
+                            ui.add_space(4.0);
+                            let d = match self.output_color_space.as_str() {
+                                "p3" => "导出图嵌入 Display P3 ICC；混色域拼图统一转换到 P3，避免合图偏色。",
+                                "srgb" => "导出图嵌入 sRGB ICC；广色域照片按感知意图映射，避免发到网络后过饱和。",
+                                _ => "默认：原样保留照片 ICC（JPEG↔PNG 互转时自动重编 iCCP / APP2，不丢配置）。",
+                            };
+                            ui.label(egui::RichText::new(d).size(9.5).color(p.mute));
+                        });
+                        // 2) 默认导出目录
+                        group(ui, p, "导出目录", |ui| {
+                            if ui
+                                .checkbox(
+                                    &mut self.use_default_export_dir,
+                                    egui::RichText::new("启用默认导出目录（关闭则每次导出手动选择）")
+                                        .size(10.5)
+                                        .color(p.txt),
+                                )
+                                .changed()
+                            {
+                                self.settings_dirty = true;
+                            }
+                            ui.add_space(4.0);
+                            let shown_dir = if self.default_export_dir.trim().is_empty() {
+                                "尚未设置默认导出目录（点击下方选择）".to_string()
+                            } else {
+                                self.default_export_dir.clone()
+                            };
+                            egui::Frame::NONE
+                                .fill(p.card_hi)
+                                .corner_radius(8.0)
+                                .inner_margin(egui::Margin::symmetric(10, 6))
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(shown_dir).size(9.5).color(p.dim),
+                                        )
+                                        .truncate(),
+                                    );
+                                });
+                            ui.add_space(6.0);
+                            ui.horizontal(|ui| {
+                                if chip_btn(ui, p, "选择默认目录…", true, 10.0, egui::vec2(104.0, 24.0))
+                                    .clicked()
+                                {
+                                    if let Some(d) = rfd::FileDialog::new()
+                                        .set_title("选择默认导出目录")
+                                        .pick_folder()
+                                    {
+                                        self.default_export_dir = d.to_string_lossy().to_string();
+                                        self.use_default_export_dir = true;
+                                        self.settings_dirty = true;
+                                    }
+                                }
+                                if !self.default_export_dir.trim().is_empty() {
+                                    if chip_btn(ui, p, "打开目录", false, 10.0, egui::vec2(72.0, 24.0))
+                                        .clicked()
+                                    {
+                                        let _ = std::process::Command::new("explorer")
+                                            .arg(&self.default_export_dir)
+                                            .spawn();
+                                    }
+                                    if chip_btn(ui, p, "清除", false, 10.0, egui::vec2(48.0, 24.0))
+                                        .clicked()
+                                    {
+                                        self.default_export_dir.clear();
+                                        self.use_default_export_dir = false;
+                                        self.settings_dirty = true;
+                                    }
+                                }
+                            });
+                        });
+                        ui.add_space(8.0);
+
+                        // 3) 性能与显示设置
+                        group(ui, p, "性能与显示", |ui| {
+                            let mut conc = self.export_concurrency as i32;
+                            if ui
+                                .add(
+                                    egui::Slider::new(&mut conc, 1..=16)
+                                        .text("导出并发队列（默认 6）"),
+                                )
+                                .changed()
+                            {
+                                self.export_concurrency = conc.clamp(1, 16) as usize;
+                                self.settings_dirty = true;
+                            }
+                            ui.label(
+                                egui::RichText::new("批量导出同时处理张数；高像素大图建议 4–8，兼顾速度与内存")
+                                    .size(9.0)
+                                    .color(p.mute),
+                            );
+                            ui.add_space(6.0);
+                            ui.label(egui::RichText::new("画布预览显示分辨率").size(10.0).color(p.dim));
+                            ui.horizontal(|ui| {
+                                for (v, lbl) in [(900u32, "900px"), (1280, "1280px"), (1440, "1440px"), (1920, "1920px")] {
+                                    let sel = self.preview_max_side == v;
+                                    if chip_btn(ui, p, lbl, sel, 9.5, egui::vec2(64.0, 22.0)).clicked() {
+                                        self.preview_max_side = v;
+                                        self.preview_src = None;
+                                        self.dirty = true;
+                                        self.collage.dirty = true;
+                                        self.settings_dirty = true;
+                                    }
+                                }
+                            });
+                            ui.add_space(6.0);
+                            ui.label(egui::RichText::new("拼图拖动期流畅预览分辨率").size(10.0).color(p.dim));
+                            ui.horizontal(|ui| {
+                                for (v, lbl) in [(600u32, "600px"), (760, "760px"), (960, "960px")] {
+                                    let sel = self.collage_drag_preview == v;
+                                    if chip_btn(ui, p, lbl, sel, 9.5, egui::vec2(64.0, 22.0)).clicked() {
+                                        self.collage_drag_preview = v;
+                                        self.settings_dirty = true;
+                                    }
+                                }
+                            });
+                            ui.add_space(6.0);
+                            if ui
+                                .checkbox(
+                                    &mut self.show_perf_overlay,
+                                    egui::RichText::new("显示画布渲染耗时与分辨率监控角标")
+                                        .size(10.0)
+                                        .color(p.dim),
+                                )
+                                .changed()
+                            {
+                                self.settings_dirty = true;
+                            }
+                        });
+
+                        // 4) 最近一次导出结果（含失败详情与打开目录）
+                        if self.last_export_dir.is_some() || !self.last_export_errors.is_empty() {
+                            ui.add_space(8.0);
+                            group(ui, p, "最近导出结果", |ui| {
+                                if let Some(d) = self.last_export_dir.clone() {
+                                    ui.horizontal(|ui| {
+                                        if chip_btn(ui, p, "打开上次导出目录", false, 9.5, egui::vec2(116.0, 22.0))
+                                            .clicked()
+                                        {
+                                            let _ = std::process::Command::new("explorer").arg(&d).spawn();
+                                        }
+                                        if !self.last_export_errors.is_empty() {
+                                            if chip_btn(ui, p, "复制错误报告", false, 9.5, egui::vec2(88.0, 22.0))
+                                                .clicked()
+                                            {
+                                                ctx.copy_text(self.last_export_errors.clone());
+                                                self.show_toast("已复制导出错误报告");
+                                            }
+                                        }
+                                    });
+                                }
+                                if !self.last_export_errors.is_empty() {
+                                    ui.add_space(4.0);
+                                    ui.label(
+                                        egui::RichText::new(&self.last_export_errors)
+                                            .size(9.0)
+                                            .color(RED),
+                                    );
+                                }
+                            });
+                        }
+                    });
+            });
+        self.dlg_settings = open;
+    }
+
+    fn ui_perf_overlay(&self, ctx: &egui::Context, p: Pal) {
+        if !self.show_perf_overlay {
+            return;
+        }
+        let txt = match self.mode {
+            WorkspaceMode::Collage => format!(
+                "拼图 {:.1}ms · {}×{} · 并发 {}",
+                self.collage.last_render_ms,
+                self.collage.out_size.0,
+                self.collage.out_size.1,
+                self.export_concurrency
+            ),
+            WorkspaceMode::Develop => {
+                let bit = if self.develop.has_linear_raw() { "14-bit RAW" } else { "8-bit" };
+                format!(
+                    "修图 {} · {}×{} · {:.0}ms · 并发 {}",
+                    bit,
+                    self.develop.out_size.0,
+                    self.develop.out_size.1,
+                    self.develop.last_render_ms,
+                    self.export_concurrency
+                )
+            }
+            WorkspaceMode::Frame => format!(
+                "相框预览 {}px · 并发 {} · EXIF {}",
+                self.preview_max_side,
+                self.export_concurrency,
+                match self.exif_mode { 0 => "隐私", 1 => "去GPS", _ => "保留" }
+            ),
+        };
+        let right_w = if self.immersive {
+            0.0
+        } else {
+            match self.mode {
+                WorkspaceMode::Frame => 300.0,
+                WorkspaceMode::Collage => 296.0,
+                WorkspaceMode::Develop => 296.0,
+            }
+        };
+        egui::Area::new(egui::Id::new("perf_overlay"))
+            .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-(right_w + 14.0), 58.0))
+            .interactable(false)
+            .show(ctx, |ui| {
+                egui::Frame::NONE
+                    .fill(p.card.gamma_multiply(0.90))
+                    .stroke(egui::Stroke::new(1.0_f32, p.line))
+                    .corner_radius(8.0)
+                    .inner_margin(egui::Margin::symmetric(9, 4))
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(txt)
+                                    .font(egui::FontId::monospace(9.5))
+                                    .color(p.dim),
+                            )
+                            .extend(),
+                        );
+                    });
+            });
+    }
+
+
+    /// 将相框工作台当前照片送入「修图」工作台（支持调色与裁剪）
+    pub fn send_frame_to_develop(&mut self) {
+        let Some(path) = self.files.get(self.file_idx).cloned() else {
+            self.show_toast("相框工作台还没有打开照片");
+            return;
+        };
+        let mut list = self.develop.files.clone();
+        if let Some(pos) = list.iter().position(|p| p == &path) {
+            self.develop.select_idx(pos);
+        } else {
+            list.push(path);
+            let idx = list.len() - 1;
+            self.develop.set_files(list);
+            self.develop.select_idx(idx);
+        }
+        self.mode = WorkspaceMode::Develop;
+        self.show_toast("已将当前照片送入修图工作台");
+    }
+
+    /// 将相框工作台当前套框成品渲染后直接送入「拼图」工作台
+    pub fn send_frame_to_collage(&mut self) {
+        let Some(path) = self.files.get(self.file_idx).cloned() else {
+            self.show_toast("相框工作台还没有打开照片");
+            return;
+        };
+        let Some(tpl_base) = self.template_at(self.tpl_idx) else { return };
+        let tpl = self.apply_overrides(&tpl_base);
+        let Some(img) = load_rgb(&path) else {
+            self.show_toast("读取原图失败");
+            return;
+        };
+        let m = self.meta_for(&path);
+        self.ctx_render.show = self.show.clone();
+        let framed = render::render(&img, &m, &tpl, &self.ctx_render);
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let tmp = std::env::temp_dir().join(format!("yk_frame_col_{}.jpg", ts));
+        let mut buf = Vec::new();
+        {
+            use image::codecs::jpeg::JpegEncoder;
+            let mut enc = JpegEncoder::new_with_quality(&mut buf, 96);
+            if enc.encode_image(&framed).is_err() {
+                self.show_toast("编码相框成品失败");
+                return;
+            }
+        }
+        if let Some(ic) = gleam_core::icc::read_icc(&path) {
+            buf = gleam_core::icc::attach_icc(buf, &ic, "jpg");
+        }
+        if std::fs::write(&tmp, buf).is_ok() {
+            let idx = self.collage.files.len();
+            self.collage.files.push(tmp);
+            self.collage.files_generation = self.collage.files_generation.wrapping_add(1);
+            self.collage.push_undo();
+            self.collage.put_in_empty(idx);
+            self.mode = WorkspaceMode::Collage;
+            self.show_toast("已将带边框成品送入拼图工作台");
+        } else {
+            self.show_toast("写入临时相框成品失败");
+        }
     }
 
     /// 把当前模板的参数同步到右栏控件（切模板必须调用，否则 UI 旧值会覆盖模板）
@@ -572,9 +1207,28 @@ impl App {
             logo_pos: Some(self.logo_pos.clone()),
             brand: Some(self.brand.clone()),
             logo_style: Some(self.logo_style.clone()),
+            schema_version: def_schema_v(),
+            exif_mode: self.exif_mode,
+            output_color_space: self.output_color_space.clone(),
+            use_default_export_dir: self.use_default_export_dir,
+            default_export_dir: self.default_export_dir.clone(),
+            export_concurrency: self.export_concurrency,
+            preview_max_side: self.preview_max_side,
+            collage_drag_preview: self.collage_drag_preview,
+            show_perf_overlay: self.show_perf_overlay,
+            shortcuts: self.shortcuts.clone(),
         };
         if let Ok(text) = serde_json::to_string_pretty(&st) {
-            let _ = std::fs::write(settings_path(), text);
+            let dst = settings_path();
+            let tmp = dst.with_extension("json.tmp");
+            let bak = dst.with_extension("json.bak");
+            if std::fs::write(&tmp, &text).is_ok() {
+                if dst.exists() {
+                    let _ = std::fs::copy(&dst, &bak);
+                    let _ = std::fs::remove_file(&dst);
+                }
+                let _ = std::fs::rename(&tmp, &dst);
+            }
         }
     }
 
@@ -1010,75 +1664,108 @@ impl eframe::App for App {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // ---------------- 键盘快捷键 ----------------
-        let typing = ctx.memory(|m| m.focused().is_some());
-        let (space, back, fwd, up, down, cf, co, ce) = ctx.input(|i| {
+        // ---------------- 键盘快捷键（支持设置中全部自定义） ----------------
+        let typing = ctx.memory(|m| m.focused().is_some()) || self.recording_shortcut.is_some();
+        let sc = self.shortcuts.clone();
+        let (space, back, fwd, up, down, cf, co, ce, cz, cy, tab, cd, del_k, rot_k, c1, c2, c3) = ctx.input(|i| {
+            let redo_extra = sc.redo == ShortcutAction::Redo.default_binding()
+                && i.modifiers.command
+                && i.modifiers.shift
+                && i.key_pressed(egui::Key::Z);
+            let del_extra = sc.collage_delete == ShortcutAction::CollageDelete.default_binding()
+                && !i.modifiers.command
+                && !i.modifiers.alt
+                && i.key_pressed(egui::Key::Backspace);
             (
-                i.key_down(egui::Key::Space),
-                i.key_pressed(egui::Key::ArrowLeft),
-                i.key_pressed(egui::Key::ArrowRight),
-                i.key_pressed(egui::Key::ArrowUp),
-                i.key_pressed(egui::Key::ArrowDown),
-                i.modifiers.command && i.key_pressed(egui::Key::F),
-                i.modifiers.command && i.key_pressed(egui::Key::O),
-                i.modifiers.command && i.key_pressed(egui::Key::E),
+                sc.compare_orig.down(i),
+                sc.prev_photo.pressed(i),
+                sc.next_photo.pressed(i),
+                sc.prev_tpl.pressed(i),
+                sc.next_tpl.pressed(i),
+                sc.search_tpl.pressed(i),
+                sc.open_folder.pressed(i),
+                sc.export.pressed(i),
+                sc.undo.pressed(i),
+                sc.redo.pressed(i) || redo_extra,
+                sc.immersive.pressed(i),
+                sc.collage_dup_text.pressed(i),
+                sc.collage_delete.pressed(i) || del_extra,
+                sc.collage_rotate.pressed(i),
+                sc.mode_frame.pressed(i),
+                sc.mode_collage.pressed(i),
+                sc.mode_develop.pressed(i),
             )
-        });
-        let (cz, cy) = ctx.input(|i| {
-            let z = i.key_pressed(egui::Key::Z);
-            (i.modifiers.command && z && !i.modifiers.shift,
-             i.modifiers.command && (i.key_pressed(egui::Key::Y) || (z && i.modifiers.shift)))
         });
         if !typing {
             if cz {
-                self.undo();
-            }
-            if cy {
-                self.redo();
-            }
-        }
-        // Ctrl+1 / Ctrl+2 切换工作台
-        let (c1, c2) = ctx.input(|i| {
-            (
-                i.modifiers.command && i.key_pressed(egui::Key::Num1),
-                i.modifiers.command && i.key_pressed(egui::Key::Num2),
-            )
-        });
-        if c1 {
-            self.mode = WorkspaceMode::Frame;
-        }
-        if c2 {
-            self.mode = WorkspaceMode::Collage;
-        }
-        if co && !typing {
-            if let Some(dir) = rfd::FileDialog::new()
-                .set_title("选择照片文件夹")
-                .pick_folder()
-            {
-                let fs = scan_dir(&dir);
-                if !fs.is_empty() {
-                    self.files = fs;
-                    self.file_idx = 0;
-                    self.zoom = 1.0;
-                    self.reset_caches();
-                    self.status = format!("{} 张照片", self.files.len());
-                    self.dirty = true;
-                    self.settings_dirty = true;
+                match self.mode {
+                    WorkspaceMode::Collage => {
+                        if self.collage.undo() { self.show_toast("已撤销"); }
+                    }
+                    WorkspaceMode::Develop => {
+                        if self.develop.undo() { self.show_toast("已撤销修图"); }
+                    }
+                    WorkspaceMode::Frame => self.undo(),
                 }
             }
-        }
-        if ce && !typing {
+            if cy {
+                match self.mode {
+                    WorkspaceMode::Collage => {
+                        if self.collage.redo() { self.show_toast("已重做"); }
+                    }
+                    WorkspaceMode::Develop => {
+                        if self.develop.redo() { self.show_toast("已重做修图"); }
+                    }
+                    WorkspaceMode::Frame => self.redo(),
+                }
+            }
+            if tab {
+                self.immersive = !self.immersive;
+            }
             if self.mode == WorkspaceMode::Collage {
-                self.do_export_collage(ctx);
-            } else if self.export_job.is_none() {
-                self.do_export(false);
+                if cd && self.collage.duplicate_selected_text() {
+                    self.show_toast("已复制文字图层");
+                }
+                if del_k {
+                    if self.collage.delete_selected_text() {
+                        self.show_toast("已删除文字图层");
+                    } else if self.collage.selected < self.collage.slots.len() {
+                        self.collage.clear_slot(self.collage.selected);
+                    }
+                }
+                if rot_k && self.collage.selected_text.is_none() {
+                    self.collage.rotate_slot(self.collage.selected);
+                }
+            }
+            if c1 {
+                self.mode = WorkspaceMode::Frame;
+            }
+            if c2 {
+                self.mode = WorkspaceMode::Collage;
+            }
+            if c3 {
+                self.mode = WorkspaceMode::Develop;
+            }
+            if co {
+                self.open_folder_for_current_mode();
+            }
+            if ce {
+                match self.mode {
+                    WorkspaceMode::Collage => self.do_export_collage(ctx),
+                    WorkspaceMode::Develop => self.do_export_develop(ctx, false),
+                    WorkspaceMode::Frame => {
+                        if self.export_job.is_none() {
+                            self.do_export(false);
+                        }
+                    }
+                }
             }
         }
 
         // 拖放：文件夹 → 整目录；图片 → 单张
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
         if let Some(path) = dropped.first().and_then(|f| f.path.clone()) {
-            let exts = ["jpg", "jpeg", "png", "webp", "tif", "tiff"];
+            let exts = ["jpg", "jpeg", "png", "webp", "tif", "tiff", "nef", "nrw", "dng", "arw", "cr2", "raf", "orf", "rw2", "pef"];
             let fext = path
                 .extension()
                 .and_then(|s| s.to_str())
@@ -1086,15 +1773,36 @@ impl eframe::App for App {
                 .unwrap_or_default();
             if path.is_dir() {
                 let fs = scan_dir(&path);
-                if !fs.is_empty() {
+                let n = fs.len();
+                if self.mode == WorkspaceMode::Collage {
+                    self.collage.set_files(fs);
+                    if n == 0 {
+                        self.show_toast("拖入的文件夹没有支持的照片");
+                    } else {
+                        self.show_toast(format!("拼图工作台已载入 {} 张照片", n));
+                    }
+                } else if self.mode == WorkspaceMode::Develop {
+                    self.develop.set_files(fs);
+                    if n == 0 {
+                        self.show_toast("拖入的文件夹没有支持的照片或 NEF/RAW");
+                    } else {
+                        self.show_toast(format!("修图工作台已载入 {} 张照片", n));
+                    }
+                } else {
                     self.files = fs;
                     self.file_idx = 0;
                     self.zoom = 1.0;
                     self.reset_caches();
-                    self.status = format!("{} 张照片", self.files.len());
+                    if n == 0 {
+                        self.show_toast("拖入的文件夹没有支持的照片");
+                    } else {
+                        self.show_toast(format!("相框工作台已载入 {} 张照片", n));
+                    }
                     self.dirty = true;
                     self.settings_dirty = true;
                 }
+            } else if fext == "gsc" {
+                self.load_collage_project(&path);
             } else if fext == "ttf" || fext == "otf" {
                 // 拖进来字体文件 → 自动导入 fonts/ 并切换
                 let dir = fonts_dir();
@@ -1129,14 +1837,67 @@ impl eframe::App for App {
                     .map(|s| exts.contains(&s.to_lowercase().as_str()))
                     .unwrap_or(false);
                 if ok {
-                    self.files = vec![path.clone()];
-                    self.file_idx = 0;
-                    self.zoom = 1.0;
-                    self.reset_caches();
-                    self.status = format!(
-                        "已打开 {}",
-                        path.file_name().unwrap_or_default().to_string_lossy()
-                    );
+                    let img_paths: Vec<PathBuf> = dropped
+                        .iter()
+                        .filter_map(|f| f.path.clone())
+                        .filter(|p| {
+                            p.extension()
+                                .and_then(|s| s.to_str())
+                                .map(|s| exts.contains(&s.to_lowercase().as_str()))
+                                .unwrap_or(false)
+                        })
+                        .collect();
+                    if img_paths.len() > 1 {
+                        if self.mode == WorkspaceMode::Collage {
+                            let start = self.collage.files.len();
+                            for ip in &img_paths {
+                                self.collage.files.push(ip.clone());
+                            }
+                            self.collage.files_generation = self.collage.files_generation.wrapping_add(1);
+                            self.collage.push_undo();
+                            for idx in start..self.collage.files.len() {
+                                if !self.collage.put_in_empty(idx) {
+                                    break;
+                                }
+                            }
+                            self.show_toast(format!("拼图工作台已批量拖入 {} 张照片", img_paths.len()));
+                        } else if self.mode == WorkspaceMode::Develop {
+                            let n = img_paths.len();
+                            self.develop.set_files(img_paths.clone());
+                            self.show_toast(format!("修图工作台已批量拖入 {} 张照片", n));
+                        } else {
+                            self.files = img_paths.clone();
+                            self.file_idx = 0;
+                            self.zoom = 1.0;
+                            self.reset_caches();
+                            self.show_toast(format!("相框工作台已批量拖入 {} 张照片 · 可点「导出全部」", img_paths.len()));
+                        }
+                    } else if self.mode == WorkspaceMode::Develop {
+                        self.develop.set_files(vec![path.clone()]);
+                        self.show_toast(format!(
+                            "修图已打开 {}",
+                            path.file_name().unwrap_or_default().to_string_lossy()
+                        ));
+                    } else if self.mode == WorkspaceMode::Collage {
+                        let idx = self.collage.files.len();
+                        self.collage.files.push(path.clone());
+                        self.collage.files_generation = self.collage.files_generation.wrapping_add(1);
+                        self.collage.push_undo();
+                        self.collage.put_in_empty(idx);
+                        self.show_toast(format!(
+                            "拼图已加入 {}",
+                            path.file_name().unwrap_or_default().to_string_lossy()
+                        ));
+                    } else {
+                        self.files = vec![path.clone()];
+                        self.file_idx = 0;
+                        self.zoom = 1.0;
+                        self.reset_caches();
+                        self.show_toast(format!(
+                            "已打开 {}",
+                            path.file_name().unwrap_or_default().to_string_lossy()
+                        ));
+                    }
                     self.dirty = true;
                     self.settings_dirty = true;
                 }
@@ -1148,13 +1909,22 @@ impl eframe::App for App {
         // 输入框有焦点时让空格正常输入
         self.show_raw = space && !typing;
         if !typing {
-            if back && self.file_idx > 0 {
-                self.file_idx -= 1;
-                self.dirty = true;
-            }
-            if fwd && self.file_idx + 1 < self.files.len() {
-                self.file_idx += 1;
-                self.dirty = true;
+            if self.mode == WorkspaceMode::Develop {
+                if back && self.develop.file_idx > 0 {
+                    self.develop.select_idx(self.develop.file_idx - 1);
+                }
+                if fwd && self.develop.file_idx + 1 < self.develop.files.len() {
+                    self.develop.select_idx(self.develop.file_idx + 1);
+                }
+            } else {
+                if back && self.file_idx > 0 {
+                    self.file_idx -= 1;
+                    self.dirty = true;
+                }
+                if fwd && self.file_idx + 1 < self.files.len() {
+                    self.file_idx += 1;
+                    self.dirty = true;
+                }
             }
             if up || down {
                 // 只在左栏当前可见的列表里上下移动（尊重模块与搜索）
@@ -1194,12 +1964,18 @@ impl eframe::App for App {
 
         self.poll_export(ctx);
         // 拼图后台导出完成后回传的消息
-        {
+        let pending_msg = {
             let mut m = self.collage_status.lock().unwrap();
             if !m.is_empty() {
-                self.status = m.clone();
+                let msg = m.clone();
                 m.clear();
+                Some(msg)
+            } else {
+                None
             }
+        };
+        if let Some(msg) = pending_msg {
+            self.show_toast(msg);
         }
         if self.settings_dirty && self.last_save.elapsed().as_millis() > 500 {
             self.save_settings();
@@ -1257,16 +2033,23 @@ impl eframe::App for App {
         }
 
         self.ui_topbar(ctx, p);
-        self.ui_left(ctx, p);
-        self.ui_right(ctx, p);
+        if !self.immersive {
+            self.ui_left(ctx, p);
+            self.ui_right(ctx, p);
+        }
 
         // 参数有变化就记一条撤销点
         if self.dirty {
             self.track();
         }
 
-        self.ui_bottom(ctx, p);
+        if !self.immersive {
+            self.ui_bottom(ctx, p);
+        }
         self.ui_canvas(ctx, p);
+        self.ui_perf_overlay(ctx, p);
+        self.ui_settings_dialog(ctx, p);
+        self.ui_toast(ctx, p);
     }
 }
 
@@ -1277,7 +2060,7 @@ fn main() -> eframe::Result<()> {
         .with_min_inner_size([1000.0, 660.0])
         .with_decorations(false)
         .with_transparent(false)
-        .with_title("映框TT");
+        .with_title("拾光室");
     if let Some(ic) = load_icon() {
         vp = vp.with_icon(ic);
     }
@@ -1286,7 +2069,7 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
     eframe::run_native(
-        "映框TT",
+        "拾光室",
         options,
         Box::new(move |cc| {
             let st = load_settings();
@@ -1298,10 +2081,7 @@ fn main() -> eframe::Result<()> {
                 app.auto_fit_for = None;
             } else {
                 app.apply_font();
-                // 旧设置里「裁切 + 最长边缩放」的组合会写坏还原索引，落到内嵌
-                if st.max_side > 0 && app.restore_mode == 1 {
-                    app.restore_mode = 2;
-                }
+
                 // 切模板会重置自由排版，但重启不该丢掉上次的微调
                 app.off_model = st.off_model;
                 app.off_param = st.off_param;

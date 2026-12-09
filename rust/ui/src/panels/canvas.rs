@@ -5,6 +5,9 @@ impl App {
         if self.mode == WorkspaceMode::Collage {
             return self.ui_bottom_collage(ctx, p);
         }
+        if self.mode == WorkspaceMode::Develop {
+            return self.ui_bottom_develop(ctx, p);
+        }
         // ---------------- 底部：胶片条 ----------------
         if !self.files.is_empty() {
             egui::TopBottomPanel::bottom("film")
@@ -19,10 +22,9 @@ impl App {
                                 let (rect, resp) = ui.allocate_exact_size(
                                     egui::vec2(72.0, 54.0), egui::Sense::click());
                                 if !ui.is_rect_visible(rect) { continue; }
+                                ui.painter().rect_filled(rect, 6.0, p.card);
                                 if let Some(tex) = self.film.get(&i) {
-                                    ui.painter().image(tex.id(), rect,
-                                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                                        egui::Color32::WHITE);
+                                    draw_thumb_contain(ui.painter(), tex, rect.shrink(2.0));
                                 }
                                 let st = if selected { egui::Stroke::new(2.0_f32, ACCENT) }
                                          else if resp.hovered() { egui::Stroke::new(1.0_f32, p.border_hi) }
@@ -92,6 +94,9 @@ impl App {
         if self.mode == WorkspaceMode::Collage {
             return self.ui_canvas_collage(ctx, p);
         }
+        if self.mode == WorkspaceMode::Develop {
+            return self.ui_canvas_develop(ctx, p);
+        }
         // ---------------- 中间：预览 + 状态行 ----------------
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(p.bg).inner_margin(egui::Margin::symmetric(16, 12)))
@@ -108,11 +113,17 @@ impl App {
                     self.hi_at = None;
                 }
                 self.interacting = now_interacting;
+                self.poll_hi_preview(ctx);
                 if self.preview.is_none() {
-                    self.rebuild_preview(ctx, false);
-                    self.last_preview = std::time::Instant::now();
+                    if self.preview_rx.is_none() {
+                        // 首次出图：同步给 720px 秒开，再后台补 1500px 高清
+                        self.rebuild_preview(ctx, true);
+                        self.spawn_hi_preview(ctx);
+                        self.last_preview = std::time::Instant::now();
+                    }
                 } else if self.interacting {
                     if self.dirty && self.last_preview.elapsed().as_millis() >= 16 {
+                        self.preview_gen = self.preview_gen.wrapping_add(1);
                         self.rebuild_preview(ctx, true);
                         self.last_preview = std::time::Instant::now();
                         self.need_hi_res = true;
@@ -121,7 +132,7 @@ impl App {
                 } else if self.need_hi_res {
                     match self.hi_at {
                         Some(t) if t.elapsed().as_millis() >= 120 => {
-                            self.rebuild_preview(ctx, false);
+                            self.spawn_hi_preview(ctx);
                             self.last_preview = std::time::Instant::now();
                             self.need_hi_res = false;
                             self.hi_at = None;
@@ -135,7 +146,7 @@ impl App {
                         }
                     }
                 } else if self.dirty && self.last_preview.elapsed().as_millis() > 80 {
-                    self.rebuild_preview(ctx, false);
+                    self.spawn_hi_preview(ctx);
                     self.last_preview = std::time::Instant::now();
                 } else if self.dirty {
                     ctx.request_repaint();
@@ -232,11 +243,50 @@ impl App {
                         let font = egui::FontId::proportional(10.0);
                         let tw = pv.layout_no_wrap(txt.clone(), font.clone(), fg).size().x + 20.0;
                         let tag = egui::Rect::from_min_size(
-                            egui::pos2(clip.min.x + 14.0, clip.max.y - 32.0),
-                            egui::vec2(tw, 20.0),
+                            egui::pos2(clip.min.x + 14.0, clip.max.y - 34.0),
+                            egui::vec2(tw, 22.0),
                         );
-                        pv.rect_filled(tag, 10.0, bg);
+                        let tag_resp = ui.interact(
+                            tag,
+                            ui.id().with("frame_lock_toggle"),
+                            egui::Sense::click(),
+                        );
+                        pv.rect_filled(tag, 11.0, bg);
                         pv.text(tag.center(), egui::Align2::CENTER_CENTER, txt, font, fg);
+                        if tag_resp.clicked() && caps.off {
+                            self.lock_layout = !self.lock_layout;
+                        }
+                        if caps.off && !self.lock_layout {
+                            let mut bx = tag.right() + 6.0;
+                            for (idx, lbl) in [(0u8, "机型"), (1, "参数"), (2, "副行"), (3, "图标")] {
+                                let br = egui::Rect::from_min_size(
+                                    egui::pos2(bx, tag.top()),
+                                    egui::vec2(36.0, 22.0),
+                                );
+                                let bresp = ui.interact(
+                                    br,
+                                    ui.id().with(("frame_drag_target", idx)),
+                                    egui::Sense::click(),
+                                );
+                                let sel = self.edit_target == idx;
+                                pv.rect_filled(
+                                    br,
+                                    11.0,
+                                    if sel { ACCENT } else { p.card.gamma_multiply(0.9) },
+                                );
+                                pv.text(
+                                    br.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    lbl,
+                                    egui::FontId::proportional(9.5),
+                                    if sel { ON_ACCENT } else { p.dim },
+                                );
+                                if bresp.clicked() {
+                                    self.edit_target = idx;
+                                }
+                                bx += 40.0;
+                            }
+                        }
                     }
                     // 左键拖动：锁定时 = 平移画布（防误触拖歪文字），解锁才移动文字块
                     let drag = ui.interact(rect, ui.id().with("preview_drag"), egui::Sense::drag());
@@ -334,9 +384,9 @@ impl App {
                         egui::pos2(m.x + 66.0, m.y + 17.0), 5.0, ACCENT);
 
                     ui.painter().text(c + egui::vec2(0.0, -20.0), egui::Align2::CENTER_CENTER,
-                                      "映框TT", egui::FontId::proportional(30.0), p.txt);
+                                      "拾光室", egui::FontId::proportional(30.0), p.txt);
                     ui.painter().text(c + egui::vec2(0.0, 8.0), egui::Align2::CENTER_CENTER,
-                                      "FRAME STUDIO · 本地相框工作台",
+                                      "GLEAM STUDIO · 本地摄影工作台",
                                       egui::FontId::proportional(11.0), p.mute);
                     // 主按钮
                     let b1 = egui::Rect::from_center_size(c + egui::vec2(-82.0, 52.0),
@@ -468,13 +518,30 @@ impl App {
                 // 导出时右侧被进度与取消占满，快捷键提示隐藏，避免文字压叠
                 if !exporting {
                     // 窄窗口自动退回短提示，避免文字被面板边界截断
-                    let full = "空格 原图 · ← → 照片 · ↑ ↓ 模板 · Ctrl+Z 撤销 · Ctrl+E 导出";
-                    let short = "空格 原图 · ← → 照片 · ↑ ↓ 模板";
+                    let sc = &self.shortcuts;
+                    let full = format!(
+                        "{} 原图 · {} {} 照片 · {} {} 模板 · {} 撤销 · {} 导出",
+                        sc.compare_orig.display(),
+                        sc.prev_photo.display(),
+                        sc.next_photo.display(),
+                        sc.prev_tpl.display(),
+                        sc.next_tpl.display(),
+                        sc.undo.display(),
+                        sc.export.display(),
+                    );
+                    let short = format!(
+                        "{} 原图 · {} {} 照片 · {} {} 模板",
+                        sc.compare_orig.display(),
+                        sc.prev_photo.display(),
+                        sc.next_photo.display(),
+                        sc.prev_tpl.display(),
+                        sc.next_tpl.display(),
+                    );
                     let font = egui::FontId::proportional(10.0);
                     let c = p.hint;
                     let w = ui
                         .painter()
-                        .layout_no_wrap(full.to_string(), font.clone(), c)
+                        .layout_no_wrap(full.clone(), font.clone(), c)
                         .rect
                         .width();
                     let txt = if w < sr.width() * 0.62 { full } else { short };

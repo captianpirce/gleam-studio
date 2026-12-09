@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use eframe::egui;
 
 use image::{ImageReader, RgbImage};
-use yingkuang_core::{exif_orientation, render};
+use gleam_core::{exif_orientation, render};
 
 use crate::theme::{THUMB_H, THUMB_W};
 
@@ -34,6 +34,49 @@ pub fn fonts_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("fonts"));
     let _ = std::fs::create_dir_all(&d);
     d
+}
+
+/// 探测 stickers/ 目录：优先已有贴纸的 exe 同级或项目根目录，找不到则在 exe 同级创建
+pub fn stickers_dir() -> PathBuf {
+    let mut cands: Vec<PathBuf> = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(d) = exe.parent() {
+            cands.push(d.join("stickers"));
+            cands.push(d.join("../stickers"));
+            cands.push(d.join("../../stickers"));
+            cands.push(d.join("../../../stickers"));
+        }
+    }
+    cands.push(PathBuf::from("stickers"));
+    cands.push(PathBuf::from("../stickers"));
+    cands.push(PathBuf::from("../../stickers"));
+    for c in &cands {
+        if c.is_dir() {
+            return c.clone();
+        }
+    }
+    let d = cands.into_iter().next().unwrap_or_else(|| PathBuf::from("stickers"));
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+
+/// 扫描 stickers/ 目录下的自定义 PNG / WebP 贴纸
+pub fn scan_stickers() -> Vec<PathBuf> {
+    let dir = stickers_dir();
+    let Ok(rd) = std::fs::read_dir(&dir) else { return Vec::new(); };
+    let mut out: Vec<PathBuf> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_file()
+                && p.extension()
+                    .and_then(|s| s.to_str())
+                    .map(|s| matches!(s.to_ascii_lowercase().as_str(), "png" | "webp"))
+                    .unwrap_or(false)
+        })
+        .collect();
+    out.sort();
+    out
 }
 
 /// 解析上次目录：绝对路径直接用；相对路径按 exe 目录解析（兼容旧设置）
@@ -131,7 +174,7 @@ pub fn build_font_list() -> Vec<FontOpt> {
             .map(|f| format!("{}\treg={}\tbold={}", f.name, f.reg, f.bold))
             .collect::<Vec<_>>()
             .join("\n");
-        let _ = std::fs::write(std::env::temp_dir().join("yingkuang_fonts.txt"), txt);
+        let _ = std::fs::write(std::env::temp_dir().join("gleam_fonts.txt"), txt);
     }
     out
 }
@@ -155,6 +198,12 @@ pub fn tpl_group(key: &str) -> &'static str {
         "背景模糊"
     } else if key == "brand-clear" {
         "渐变叠字"
+    } else if key.starts_with("film") || key == "xpan-cinema" {
+        "复古胶片"
+    } else if key.starts_with("gallery-") || key.starts_with("polaroid") {
+        "艺术画廊"
+    } else if key.starts_with("tint-") {
+        "莫兰迪色框"
     } else if key == "square" || key == "portrait" || key == "landscape" {
         "画幅裁切"
     } else if key.starts_with("color-") {
@@ -162,7 +211,7 @@ pub fn tpl_group(key: &str) -> &'static str {
     } else if key.starts_with("poster-") {
         "海报"
     } else {
-        // mat 系：classic / mat-* / film / polaroid
+        // mat 系：classic / mat-*
         "经典白框"
     }
 }
@@ -184,15 +233,33 @@ pub fn tpl_module(key: &str) -> &'static str {
     }
 }
 
+/// 二级分组严格排序表：保证同一个分组名（如「艺术画廊」「背景模糊」）永远连续出现、绝不重复
+pub const GROUP_ORDER: &[&str] = &[
+    "我的模板",
+    "印象边框",
+    "白边边框",
+    "卡片边框",
+    "水印边框",
+    "背景模糊",
+    "渐变叠字",
+    "复古胶片",
+    "艺术画廊",
+    "莫兰迪色框",
+    "经典白框",
+    "色卡",
+    "海报",
+    "画幅裁切",
+];
+
 pub fn tpl_rank(k: &str) -> usize {
     let m = MODULES.iter().position(|m| *m == tpl_module(k)).unwrap_or(0);
-    // 模块内顺序：内置按 ORDER 下标，未列出的排最后；我的模板保持字典序
+    let g = GROUP_ORDER.iter().position(|g| *g == tpl_group(k)).unwrap_or(50);
     let inner = if k.starts_with("my:") {
         0
     } else {
-        ORDER.iter().position(|o| *o == k).unwrap_or(900)
+        ORDER.iter().position(|o| *o == k).unwrap_or(180)
     };
-    m * 1000 + inner
+    m * 100_000 + g * 500 + inner
 }
 
 /// 同一个字段在不同版式含义不同，右栏按版式给语义名
@@ -291,28 +358,34 @@ pub fn caps_of(t: &render::Tpl) -> Caps {
 pub const ORDER: &[&str] = &[
     // 印象边框
     "imp-left", "imp-right", "imp-narrow", "imp-dark", "imp-wide",
-    // 白边边框（sig-* 是加粗白边，归在一起）
-    "edge-brand", "edge-param", "edge-both", "edge-none",
-    "sig-brand", "sig-param", "sig-plain",
-    // 简约边框
-    "corner-param", "corner-tl", "corner-tr", "corner-br",
+    // 白边边框（仅保留 2 个）
+    "edge-both", "sig-plain",
     // 卡片边框
-    "card-logo", "card-param", "card-both", "card-plain",
-    // 水印边框（brand-strip* 带第三行，能力与 wm-* 互补）
-    "wm-left", "wm-right", "wm-dark", "wm-thin",
-    "brand-strip", "brand-strip-dark",
+    "card-both", "card-plain",
+    // 水印边框
+    "wm-left", "wm-right", "wm-dark", "wm-thin", "brand-strip", "brand-strip-dark",
     // 背景模糊
-    "ratio-blur", "ratio-min",
+    "ratio-blur", "ratio-frost", "ratio-min",
     // 渐变叠字
     "brand-clear",
-    // 经典白框（mat 系）
-    "classic", "mat-min", "mat-gallery", "mat-center", "mat-right", "mat-left", "film", "polaroid",
-    // 画幅裁切（独立模块）
+    // 复古胶片
+    "film", "film-35mm", "film-120", "film-kodak", "film-fuji", "xpan-cinema",
+    // 艺术画廊
+    "polaroid", "polaroid-dark", "gallery-double", "gallery-viewfinder",
+    "gallery-stamp", "gallery-tape", "gallery-stitch",
+    // 莫兰迪色框
+    "tint-sage", "tint-matcha", "tint-terracotta", "tint-ivory-gold",
+    "tint-kraft", "tint-burgundy", "tint-prussian",
+    // 经典白框
+    "classic", "mat-min", "mat-gallery", "mat-center",
+    // 画幅裁切
     "square", "portrait", "landscape",
     // 色卡
-    "color-classic", "color-fine", "color-frame", "color-panel", "color-mini",
+    "color-classic", "color-fine", "color-frame", "color-mini",
     // 海报
-    "poster-movie", "poster-ticket", "poster-weekly", "poster-honour", "poster-grad",
+    "poster-movie", "poster-vogue", "poster-exhibition", "poster-boarding",
+    "poster-postcard", "poster-weekly", "poster-honour", "poster-grad",
+    "poster-sunset", "poster-blur",
 ];
 
 pub const BRANDS: &[(&str, &str)] = &[
@@ -398,6 +471,9 @@ pub fn fit_max(im: &RgbImage, n: u32) -> RgbImage {
 }
 
 pub fn load_rgb(p: &PathBuf) -> Option<RgbImage> {
+    if gleam_core::raw::is_raw_path(p) {
+        return gleam_core::raw::decode_raw(p).map(|im| im.to_rgb8());
+    }
     let r = ImageReader::open(p).ok()?.with_guessed_format().ok()?;
     let img = r.decode().ok()?;
     // 按 EXIF Orientation 转正（竖拍照片的像素常常是横的）
@@ -432,7 +508,7 @@ pub fn scan_dir(dir: &std::path::Path) -> Vec<PathBuf> {
                 .map(|e| e.path())
                 .filter(|p| {
                     let ok_ext = matches!(p.extension().and_then(|s| s.to_str()).map(|s| s.to_lowercase()),
-                             Some(ref e) if ["jpg", "jpeg", "png", "webp", "tif", "tiff"].contains(&e.as_str()));
+                             Some(ref e) if ["jpg", "jpeg", "png", "webp", "tif", "tiff", "nef", "nrw", "dng", "arw", "cr2", "raf", "orf", "rw2", "pef"].contains(&e.as_str()));
                     // 跳过本程序自己导出的成品，避免二次套框
                     let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
                     let is_out = stem.ends_with("_framed")
@@ -463,3 +539,20 @@ pub fn letterbox(img: &RgbImage, bg: [u8; 3]) -> RgbImage {
     canvas
 }
 
+
+
+/// 按原图真实宽高比等比居中绘制缩略图（彻底解决竖图在横框胶片条里被压扁拉伸的问题）
+pub fn draw_thumb_contain(painter: &egui::Painter, tex: &egui::TextureHandle, box_rect: egui::Rect) {
+    let sz = tex.size_vec2();
+    if sz.x <= 0.0 || sz.y <= 0.0 || box_rect.width() <= 0.0 || box_rect.height() <= 0.0 {
+        return;
+    }
+    let scale = (box_rect.width() / sz.x).min(box_rect.height() / sz.y);
+    let draw = egui::Rect::from_center_size(box_rect.center(), sz * scale);
+    painter.image(
+        tex.id(),
+        draw,
+        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+        egui::Color32::WHITE,
+    );
+}

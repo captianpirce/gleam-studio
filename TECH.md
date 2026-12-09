@@ -1,4 +1,4 @@
-# 映框TT 技术档案
+# 拾光室 技术档案
 
 > 面向当前 **Rust 实现**（渲染核 + CLI + egui GUI）。
 > 文中所有系数、公式、字段名都与 `rust/` 下的源码一一对应，可直接对照阅读。
@@ -21,11 +21,11 @@
 
 | 文件 | 行数量级 | 职责 |
 |---|---|---|
-| `rust/src/render.rs` | ~1070 | 四种版式、字号、对齐、品牌标识、圆角/投影/模糊、模板读写 |
-| `rust/src/meta.rs` | ~230 | EXIF → `Meta`，格式化机型/参数/位置 |
-| `rust/src/exif_write.rs` | ~230 | 导出时把原图 EXIF 写回成品（方向/尺寸修正） |
-| `rust/src/embed.rs` | ~180 | 可恢复导出（内嵌原图 / 裁切索引） |
-| `rust/src/main.rs` | ~330 | CLI |
+| `rust/core/src/render.rs` | ~1070 | 四种版式、字号、对齐、品牌标识、圆角/投影/模糊、模板读写 |
+| `rust/core/src/meta.rs` | ~230 | EXIF → `Meta`，格式化机型/参数/位置 |
+| `rust/core/src/exif_write.rs` | ~230 | 导出时把原图 EXIF 写回成品（方向/尺寸修正） |
+| `rust/core/src/embed.rs` | ~180 | 可恢复导出（内嵌原图 / 裁切索引） |
+| `rust/core/src/main.rs` | ~330 | CLI |
 | `rust/ui/src/main.rs` | ~1000 | App 状态、设置持久化、快捷键、拖放、撤销栈 |
 | `rust/ui/src/cache.rs` | ~250 | 预览 / 缩略图 / 胶片条 / float 底图缓存 |
 | `rust/ui/src/export.rs` | ~180 | 后台导出线程、去重命名、编码 |
@@ -391,7 +391,7 @@ JPEG 在 SOI 后插入 `APP1 "Exif\0\0"` 段；PNG 在 IHDR 后插入 `eXIf` 块
 | `settings.json` | `data_dir()` | GUI 状态（见 §10.1） |
 | `fonts/` | exe 同级 | 自定义字体 `.ttf` / `.otf` |
 
-`data_dir()`：先看 exe 目录是否有 `templates.json`，没有则向上最多 4 层找；都找不到回落 exe 目录 —— 开发态（`rust/ui/target/release`）与发布态写的是同一份配置。
+`data_dir()`：先看 exe 目录是否有 `templates.json`，没有则向上最多 4 层找；都找不到回落 exe 目录 —— 开发态（`rust/target/release`）与发布态写的是同一份配置。
 
 模板排序 `tpl_rank()`：`模块下标 * 1000 + 模块内下标`。模块顺序见 `MODULES`（我的模板 / 边框 / 色卡 / 海报 / 画幅），模块内按 `ORDER` 数组下标，`my:` 保持字典序。`tpl_module()` 由 key 前缀派生（`square`/`portrait`/`landscape` 归「画幅」），`tpl_group()` 给出模块内的子分组名。
 
@@ -467,10 +467,10 @@ JPEG 在 SOI 后插入 `APP1 "Exif\0\0"` 段；PNG 在 IHDR 后插入 `eXIf` 块
 ## 12. CLI
 
 ```
-yingkuang-core --list                       列出模板
-yingkuang-core --dump photo.jpg             打印 EXIF
-yingkuang-core in.jpg out.jpg -t classic    单张
-yingkuang-core -i 目录 -o 目录 -t classic    批量
+gleam-core --list                       列出模板
+gleam-core --dump photo.jpg             打印 EXIF
+gleam-core in.jpg out.jpg -t classic    单张
+gleam-core -i 目录 -o 目录 -t classic    批量
 ```
 
 | 参数 | 说明 |
@@ -488,8 +488,8 @@ yingkuang-core -i 目录 -o 目录 -t classic    批量
 
 ```powershell
 . .\toolchain\env.ps1            # 隔离的 rustup + cargo + w64devkit
-cd rust;      cargo build --release
-cd rust\ui;   cargo build --release
+cd rust;      cargo build --release --workspace
+cd rust;      cargo build --release -p gleam-ui
 ```
 
 - 目标三元组 `x86_64-pc-windows-gnu`（GNU ld 不认非 ASCII 路径，工程目录必须全英文）
@@ -633,3 +633,60 @@ canvas = (inner_w + 2*pad) × (total + 2*pad)
 - 版式卡片用 `LayoutGlyph`：`bars: &[(f32,f32,f32,f32)]` 归一化矩形，`draw_glyph()` 先铺 `p.track` 圆角底，再按 bars 填白/深色块，选中态换 `ACCENT` —— 零图片资源，60×60 卡片。
 - 导出 `do_export_collage()`：后台线程 `image::open` 原图 → `render_collage`（固定画幅 4096、长图 2000）→ `RgbImage::save`，复用 `uniq_out(dir, "拼图", "jpg")` 防重名，结果写 `Arc<Mutex<String>>` 由主线程读进状态栏。**不写 `embed.rs` 的裁切索引**（那是单图相框的能力）。
 - `util.rs::scan_dir` 过滤 `stem.starts_with("拼图")`，避免成品被当输入二次拼接（与 `_framed` 同理）。
+
+## 18. 色彩管理（icc.rs）
+
+### 18.1 目标色域
+导出颜色空间是一个三选一枚举，UI / settings.json / CLI 共用同一套 key：
+
+| 枚举 | key | 语义 |
+|---|---|---|
+| `OutputColorSpace::KeepOriginal` | `keep`（默认） | 保留源图 ICC，像素零改动 |
+| `OutputColorSpace::DisplayP3` | `p3` | 转到 Display P3 广色域并嵌入 P3 ICC |
+| `OutputColorSpace::Srgb` | `srgb` | 转到 sRGB 并嵌入标准 sRGB ICC |
+
+`from_key` 兼容 `"display-p3"` / `"s-rgb"` 等写法，未知值一律回落 `keep`，因此旧版 `settings.json` 可以直接读。
+
+### 18.2 ICC 字节从哪来
+不内置二进制 profile，全部在运行时由 `moxcms`（纯 Rust，零 C 依赖）构造后序列化：
+
+```rust
+let prof = match space { DisplayP3 => ColorProfile::new_display_p3(), Srgb => ColorProfile::new_srgb(), _ => return None };
+prof.encode().ok()   // 实测 sRGB 612 B、Display P3 598 B
+```
+
+`builtin_icc_bytes(space)` 就是这层缓存入口。
+
+### 18.3 像素转换
+`convert_rgb8(img, src_icc, target) -> (RgbImage, Option<Vec<u8>>)`：
+
+1. `target == KeepOriginal` 时直接返回原像素 + 源 ICC（零损耗直通，不再经过任何矩阵）。
+2. 源 ICC 缺失或解析失败，按 sRGB 处理（绝大多数 JPEG 缺 ICC 时的正确假设）。
+3. 8-bit 源先扩到 16-bit（`v * 257`），交给 `create_transform_16bit(..., RenderingIntent::Perceptual)` 的 `Transform16BitExecutor`，结束后 `(v + 128) / 257` 收窄回 8-bit —— 避免 8-bit 端点的量化断层。
+4. 任何一步返回 `Err` 都回落原图，保证导出永不因为色彩管理失败。
+
+### 18.4 PNG `iCCP` 与 JPEG `APP2`
+PNG 的 ICC 存在 `iCCP` 块里，结构是 `profile_name \0 method(0) zlib(icc_bytes)`：
+
+- `icc_to_png_chunk(raw)`：固定块名 `ICC Profile`、method 写 0、`flate2::write::ZlibEncoder` 压缩。
+- `png_chunk_to_icc(chunk)`：找第一个 NUL 定出 profile 名，校验 method 必须为 0，`ZlibDecoder` 解压。
+
+`attach_icc` 统一入口会先把已有 payload 归一到裸字节（`IccPayload::to_raw()`），再按目标格式重新编块，因此 **JPG → PNG、PNG → JPG 都不会丢 ICC**（早年版本只在同格式时透传，跨格式会掉）。
+
+### 18.5 三个工作台的接线
+| 工作台 | 接入点 | 行为 |
+|---|---|---|
+| 相框 | `export.rs::encode_out(..., cs)` | 非 `keep` 时先 `convert_rgb8`，再按结果写 ICC；`keep` 时沿用源文件 ICC 原样透传 |
+| 拼图 | `collage_ui.rs::do_export_collage` | 导出前收集所有入画照片的 ICC，`unify_collage_images` 决定是否需要一个共同目标 |
+| 修图 | `develop_ui.rs::do_export_develop` | f32 线性管线出图后按 `cs` 转换，再写 ICC |
+
+拼图的统一策略（`unify_collage_images`）：
+
+- 所有照片 ICC 完全一致，且目标为 `keep` → 返回 `(false, 共同 ICC)`，**不做任何像素转换**，只把共同 ICC 写进成品。
+- 存在缺失或互不相同，且目标为 `keep` → 以 Display P3 为统一目标（避免降级到 sRGB 丢掉广色域信息）。
+- 明确指定 `p3` / `srgb` → 以指定值为统一目标。
+
+### 18.6 验证
+- 单元测试 4 条：`png_chunk_roundtrip_is_lossless`、`keep_original_is_passthrough`、`p3_to_srgb_maps_pixels`、`same_space_collage_needs_no_transform`。
+- 相框 headless 导出实测：`keep+jpg` 沿用源 588 B sRGB、`p3+jpg` 598 B Display P3、`srgb+jpg` 612 B sRGB IEC61966-2.1、`p3+png` 598 B Display P3（跨格式写入 iCCP）。
+- 拼图实测：混色域（一图有 sRGB ICC、一图无）+ `keep` → 统一 Display P3；两张都无 ICC + `keep` → 产物 ICC 为 0 B（零转换直通）。

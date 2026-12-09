@@ -4,13 +4,13 @@
   "edit_target": 3,
   "font_name": "微软雅黑",
   "show": [
-    true,
-    true,
-    true,
-    true,
-    true,
-    true,
-    true
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false
   ],
   "off_model": [
     0.0,
@@ -25,15 +25,15 @@
     0.0
   ],
   "off_logo": [
-    0.0,
-    2.0
+    -0.5416565,
+    0.0
   ],
   "scale_model": 1.0,
   "scale_param": 1.0,
   "scale_sub": 1.0,
-  "scale_logo": 2.2,
-  "last_dir": "D:\\BaiduNetdiskDownload\\压缩图片\\2026-3",
-  "tpl": "my:德式左对齐 改",
+  "scale_logo": 1.0,
+  "last_dir": "C:\\Users\\CAPTIA~1\\AppData\\Local\\Temp",
+  "tpl": "sig-plain",
   "out_format": "jpg",
   "quality": 100,
   "max_side": 0,
@@ -43,14 +43,127 @@
   "ov_gps": "",
   "lock_layout": false,
   "bar": 12.0,
-  "ratio": 7.5,
+  "ratio": 1.2,
   "radius": 0.0,
   "color": [
-    250,
-    250,
-    248
+    255,
+    255,
+    255
   ],
-  "logo_pos": "right",
+  "logo_pos": "center",
   "brand": "auto",
-  "logo_style": "auto"
+  "logo_style": "auto",
+  "schema_version": 2,
+  "exif_mode": 2,
+  "output_color_space": "keep",
+  "use_default_export_dir": false,
+  "default_export_dir": "",
+  "export_concurrency": 6,
+  "preview_max_side": 1440,
+  "collage_drag_preview": 760,
+  "show_perf_overlay": true,
+  "shortcuts": {
+    "open_folder": {
+      "ctrl": true,
+      "shift": false,
+      "alt": false,
+      "key": "O"
+    },
+    "export": {
+      "ctrl": true,
+      "shift": false,
+      "alt": false,
+      "key": "E"
+    },
+    "undo": {
+      "ctrl": true,
+      "shift": false,
+      "alt": false,
+      "key": "Z"
+    },
+    "redo": {
+      "ctrl": true,
+      "shift": false,
+      "alt": false,
+      "key": "Y"
+    },
+    "compare_orig": {
+      "ctrl": false,
+      "shift": false,
+      "alt": false,
+      "key": "Space"
+    },
+    "prev_photo": {
+      "ctrl": false,
+      "shift": false,
+      "alt": false,
+      "key": "ArrowLeft"
+    },
+    "next_photo": {
+      "ctrl": false,
+      "shift": false,
+      "alt": false,
+      "key": "ArrowRight"
+    },
+    "prev_tpl": {
+      "ctrl": false,
+      "shift": false,
+      "alt": false,
+      "key": "ArrowUp"
+    },
+    "next_tpl": {
+      "ctrl": false,
+      "shift": false,
+      "alt": false,
+      "key": "ArrowDown"
+    },
+    "search_tpl": {
+      "ctrl": true,
+      "shift": false,
+      "alt": false,
+      "key": "F"
+    },
+    "immersive": {
+      "ctrl": false,
+      "shift": false,
+      "alt": false,
+      "key": "Tab"
+    },
+    "mode_frame": {
+      "ctrl": true,
+      "shift": false,
+      "alt": false,
+      "key": "Num1"
+    },
+    "mode_collage": {
+      "ctrl": true,
+      "shift": false,
+      "alt": false,
+      "key": "Num2"
+    },
+    "mode_develop": {
+      "ctrl": true,
+      "shift": false,
+      "alt": false,
+      "key": "Num3"
+    },
+    "collage_dup_text": {
+      "ctrl": true,
+      "shift": false,
+      "alt": false,
+      "key": "D"
+    },
+    "collage_delete": {
+      "ctrl": false,
+      "shift": false,
+      "alt": false,
+      "key": "Delete"
+    },
+    "collage_rotate": {
+      "ctrl": false,
+      "shift": false,
+      "alt": false,
+      "key": "R"
+    }
+  }
 }
