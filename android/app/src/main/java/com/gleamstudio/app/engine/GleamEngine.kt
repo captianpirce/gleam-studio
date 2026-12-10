@@ -197,8 +197,16 @@ object GleamEngine {
         return DevelopPreviewResult(bmp, hist, meta.optInt("width", 0), meta.optInt("height", 0))
     }
 
-    fun exportDevelop(photoPath: String, outPath: String, recipe: EditRecipe, quality: Int = 95, maxSide: Int = 0): Pair<Boolean, String> {
-        val o = JSONObject(nativeExportDevelop(photoPath, outPath, recipe.toJson(), quality, maxSide))
+    fun exportDevelop(
+        photoPath: String,
+        outPath: String,
+        recipe: EditRecipe,
+        quality: Int = 95,
+        maxSide: Int = 0,
+        exifMode: String = "no_gps"
+    ): Pair<Boolean, String> {
+        val payload = JSONObject(recipe.toJson()).apply { put("_exif_mode", exifMode) }.toString()
+        val o = JSONObject(nativeExportDevelop(photoPath, outPath, payload, quality, maxSide))
         return o.optBoolean("ok", false) to o.optString("error", "")
     }
 
@@ -222,7 +230,19 @@ data class CollageSlot(
     val panY: Float = 0f,
     val zoom: Float = 1f,
     val rot: Int = 0
-)
+) {
+    companion object {
+        fun fromJson(o: JSONObject): CollageSlot {
+            val pan = o.optJSONArray("pan")
+            return CollageSlot(
+                panX = if (pan != null && pan.length() > 0) pan.getDouble(0).toFloat() else 0f,
+                panY = if (pan != null && pan.length() > 1) pan.getDouble(1).toFloat() else 0f,
+                zoom = o.optDouble("zoom", 1.0).toFloat(),
+                rot = o.optInt("rot", 0)
+            )
+        }
+    }
+}
 
 /** 自由文字图层（坐标与字号均为画布归一化比例） */
 data class CollageText(
@@ -265,6 +285,33 @@ data class CollageText(
         put("color", JSONArray(argb))
         runCatching { put("style", JSONObject(styleJson)) }
     }
+
+    companion object {
+        fun fromJson(o: JSONObject): CollageText {
+            val c = o.optJSONArray("color")
+            val argb = if (c != null && c.length() >= 4) {
+                ((c.getInt(3) and 0xFF) shl 24) or
+                    ((c.getInt(0) and 0xFF) shl 16) or
+                    ((c.getInt(1) and 0xFF) shl 8) or
+                    (c.getInt(2) and 0xFF)
+            } else 0xFFFFFFFF.toInt()
+            return CollageText(
+                id = o.optLong("id", System.nanoTime()),
+                text = o.optString("text", ""),
+                x = o.optDouble("x", 0.5).toFloat(),
+                y = o.optDouble("y", 0.42).toFloat(),
+                fontSize = o.optDouble("fontSize", 0.056).toFloat(),
+                rotationDeg = o.optDouble("rotationDeg", 0.0).toFloat(),
+                letterSpacing = o.optDouble("letterSpacing", 0.05).toFloat(),
+                lineHeight = o.optDouble("lineHeight", 1.32).toFloat(),
+                maxWidth = o.optDouble("maxWidth", 0.88).toFloat(),
+                color = argb,
+                styleJson = o.optJSONObject("style")?.toString() ?: "{}",
+                align = o.optString("align", "center"),
+                vertical = o.optBoolean("vertical", false)
+            )
+        }
+    }
 }
 
 /** 贴纸图层（PNG 绝对路径） */
@@ -283,6 +330,17 @@ data class CollageSticker(
         put("y", y.toDouble())
         put("size", size.toDouble())
         put("rotationDeg", rotationDeg.toDouble())
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject): CollageSticker = CollageSticker(
+            id = o.optLong("id", System.nanoTime()),
+            path = o.optString("path", ""),
+            x = o.optDouble("x", 0.5).toFloat(),
+            y = o.optDouble("y", 0.5).toFloat(),
+            size = o.optDouble("size", 0.18).toFloat(),
+            rotationDeg = o.optDouble("rotationDeg", 0.0).toFloat()
+        )
     }
 }
 
@@ -314,7 +372,7 @@ data class CollageParams(
     val texts: List<CollageText> = emptyList(),
     val stickers: List<CollageSticker> = emptyList()
 ) {
-    fun toJson(maxSide: Int, outPath: String = "", quality: Int = 95): String = JSONObject().apply {
+    fun toJson(maxSide: Int, outPath: String = "", quality: Int = 95, format: String = "jpg"): String = JSONObject().apply {
         put("layoutId", layoutId)
         put("aspect", aspect)
         put("outerPad", outerPad.toDouble())
@@ -337,7 +395,39 @@ data class CollageParams(
         put("maxSide", maxSide)
         put("outPath", outPath)
         put("quality", quality)
+        put("format", format)
     }.toString()
+
+    companion object {
+        fun fromJson(s: String): CollageParams {
+            val o = JSONObject(s)
+            val bg = o.optJSONArray("bg")
+            val color = if (bg != null && bg.length() >= 3) {
+                Triple(bg.getInt(0), bg.getInt(1), bg.getInt(2))
+            } else Triple(255, 255, 255)
+            val slotsA = o.optJSONArray("slots")
+            val slots = if (slotsA == null) emptyList()
+            else List(slotsA.length()) { CollageSlot.fromJson(slotsA.getJSONObject(it)) }
+            val textsA = o.optJSONArray("texts")
+            val texts = if (textsA == null) emptyList()
+            else List(textsA.length()) { CollageText.fromJson(textsA.getJSONObject(it)) }
+            val stA = o.optJSONArray("stickers")
+            val stickers = if (stA == null) emptyList()
+            else List(stA.length()) { CollageSticker.fromJson(stA.getJSONObject(it)) }
+            return CollageParams(
+                layoutId = o.optString("layoutId", "c4-grid"),
+                aspect = o.optString("aspect", "square1x1"),
+                outerPad = o.optDouble("outerPad", 2.4).toFloat(),
+                gutter = o.optDouble("gutter", 1.6).toFloat(),
+                radius = o.optDouble("radius", 2.0).toFloat(),
+                color = color,
+                paths = emptyList(),
+                slots = slots,
+                texts = texts,
+                stickers = stickers
+            )
+        }
+    }
 }
 
 object CollageEngine {
@@ -373,8 +463,8 @@ object CollageEngine {
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
     }
 
-    fun export(p: CollageParams, outPath: String, quality: Int = 95, maxSide: Int = 0): Pair<Boolean, String> {
-        val o = JSONObject(nativeExportCollage(p.toJson(maxSide, outPath, quality)))
+    fun export(p: CollageParams, outPath: String, quality: Int = 95, maxSide: Int = 0, format: String = "jpg"): Pair<Boolean, String> {
+        val o = JSONObject(nativeExportCollage(p.toJson(maxSide, outPath, quality, format)))
         return o.optBoolean("ok", false) to o.optString("error", "")
     }
 

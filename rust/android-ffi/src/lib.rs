@@ -1,6 +1,7 @@
 //! 拾光室 · Gleam Studio — Android JNI 桥接层（libgleam_android.so）
 //! 复用 gleam-core 全部影像算法（相框 / 14-bit RAW 显影 / 256 级直方图 / YCbCr+亮度降噪 / ICC+EXIF 保留）
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -16,6 +17,13 @@ struct MobileSession {
     logo_dir: PathBuf,
     font_bold: Option<String>,
     font_reg: Option<String>,
+    /// 已加载的系统字体缓存，避免每帧重复扫描 /system/fonts
+    cached_ctx: Option<render::Ctx>,
+    /// 当前相框工作台预览底图缓存（最高 2048px，切换照片时替换）
+    frame_path: Option<PathBuf>,
+    frame_rgb: Option<RgbImage>,
+    /// 拼图预览照片缓存（单张降采样至 1600px，最多缓存 16 张，彻底消除拖动/调参重读盘）
+    collage_cache: HashMap<String, DynamicImage>,
     /// 当前修图工作台打开的照片缓存（切换照片或收到系统内存警告时主动释放）
     dev_path: Option<PathBuf>,
     dev_rgb: Option<RgbImage>,
@@ -28,6 +36,10 @@ impl Default for MobileSession {
             logo_dir: PathBuf::new(),
             font_bold: None,
             font_reg: None,
+            cached_ctx: None,
+            frame_path: None,
+            frame_rgb: None,
+            collage_cache: HashMap::new(),
             dev_path: None,
             dev_rgb: None,
             dev_lin: None,
@@ -95,6 +107,57 @@ fn encode_jpeg(img: &RgbImage, quality: u8) -> Result<Vec<u8>, String> {
     Ok(buf)
 }
 
+fn encode_output(img: &RgbImage, format: &str, quality: u8) -> Result<(Vec<u8>, &'static str), String> {
+    if format.eq_ignore_ascii_case("png") {
+        let mut buf = Vec::new();
+        image::write_buffer_with_format(
+            &mut std::io::Cursor::new(&mut buf),
+            img.as_raw(),
+            img.width(),
+            img.height(),
+            image::ExtendedColorType::Rgb8,
+            image::ImageFormat::Png,
+        )
+        .map_err(|e| e.to_string())?;
+        Ok((buf, "png"))
+    } else {
+        Ok((encode_jpeg(img, quality)?, "jpg"))
+    }
+}
+
+fn apply_exif(buf: Vec<u8>, src_path: &Path, ext: &str, exif_mode: &str) -> Vec<u8> {
+    if exif_mode.eq_ignore_ascii_case("strip") {
+        return buf;
+    }
+    let strip_gps = exif_mode.eq_ignore_ascii_case("no_gps");
+    if let Some(tiff) = exif_write::read_exif(src_path) {
+        exif_write::attach_with_mode(buf, &tiff, ext, strip_gps)
+    } else {
+        buf
+    }
+}
+
+fn get_render_ctx(sess: &mut MobileSession, show: render::Show) -> render::Ctx {
+    if sess.cached_ctx.is_none() {
+        sess.cached_ctx = Some(build_render_ctx(sess));
+    }
+    if let Some(ref c) = sess.cached_ctx {
+        render::Ctx {
+            bold: c.bold.clone(),
+            reg: c.reg.clone(),
+            logo_dir: c.logo_dir.clone(),
+            show,
+        }
+    } else {
+        render::Ctx {
+            bold: None,
+            reg: None,
+            logo_dir: sess.logo_dir.to_string_lossy().to_string(),
+            show,
+        }
+    }
+}
+
 fn build_render_ctx(sess: &MobileSession) -> render::Ctx {
     let load_any = |pref: &Option<String>, fallbacks: &[&str]| {
         if let Some(p) = pref {
@@ -144,6 +207,28 @@ struct FrameParams {
     ov_model: Option<String>,
     ov_params: Option<String>,
     ov_artist: Option<String>,
+    ov_gps: Option<String>,
+    show_model: Option<bool>,
+    show_params: Option<bool>,
+    show_lens: Option<bool>,
+    show_author: Option<bool>,
+    show_date: Option<bool>,
+    show_gps: Option<bool>,
+    show_logo: Option<bool>,
+    exif_mode: Option<String>,
+    format: Option<String>,
+}
+
+fn build_frame_show(fp: &FrameParams) -> render::Show {
+    let mut sh = render::Show::default();
+    if let Some(v) = fp.show_model { sh.model = v; }
+    if let Some(v) = fp.show_params { sh.params = v; }
+    if let Some(v) = fp.show_lens { sh.lens = v; }
+    if let Some(v) = fp.show_author { sh.author = v; }
+    if let Some(v) = fp.show_date { sh.date = v; }
+    if let Some(v) = fp.show_gps { sh.gps = v; }
+    if let Some(v) = fp.show_logo { sh.logo = v; }
+    sh
 }
 
 fn apply_frame_params(mut tpl: render::Tpl, p: &FrameParams) -> render::Tpl {
@@ -224,6 +309,7 @@ pub extern "system" fn Java_com_gleamstudio_app_engine_GleamEngine_nativeInit(
         s.logo_dir = PathBuf::from(ld);
         s.font_bold = if fb.is_empty() { None } else { Some(fb) };
         s.font_reg = if fr.is_empty() { None } else { Some(fr) };
+        s.cached_ctx = None;
     }
     ret_str(&mut env, r#"{"ok":true,"engine":"Gleam Studio Core V2.1.0"}"#)
 }
@@ -282,22 +368,43 @@ pub extern "system" fn Java_com_gleamstudio_app_engine_GleamEngine_nativeRenderF
     let tid = jstr(&mut env, tpl_id);
     let pjson = jstr(&mut env, params_json);
 
-    let Some(raw_img) = load_rgb_oriented(Path::new(&path_str)) else {
-        return ret_bytes(&mut env, &[]);
+    let path_buf = PathBuf::from(&path_str);
+    let cached_base: Option<RgbImage> = session().lock().ok().and_then(|s| {
+        if s.frame_path.as_ref() == Some(&path_buf) {
+            s.frame_rgb.clone()
+        } else {
+            None
+        }
+    });
+    let base_img = match cached_base {
+        Some(img) => img,
+        None => {
+            let Some(raw_img) = load_rgb_oriented(&path_buf) else {
+                return ret_bytes(&mut env, &[]);
+            };
+            let shrunk = fit_max(&raw_img, 2048);
+            if let Ok(mut s) = session().lock() {
+                s.frame_path = Some(path_buf.clone());
+                s.frame_rgb = Some(shrunk.clone());
+            }
+            shrunk
+        }
     };
-    let preview = fit_max(&raw_img, (max_side.max(480)) as u32);
+    let preview = fit_max(&base_img, (max_side.max(480)) as u32);
     let mut m = meta::read(&path_str);
     let fp: FrameParams = serde_json::from_str(&pjson).unwrap_or_default();
     if let Some(ref v) = fp.ov_model { if !v.is_empty() { m.ov_model = Some(v.clone()); } }
     if let Some(ref v) = fp.ov_params { if !v.is_empty() { m.ov_params = Some(v.clone()); } }
     if let Some(ref v) = fp.ov_artist { if !v.is_empty() { m.ov_artist = Some(v.clone()); } }
+    if let Some(ref v) = fp.ov_gps { if !v.is_empty() { m.ov_gps = Some(v.clone()); } }
 
     let tpls = render::templates_all();
     let tpl_base = tpls.get(&tid).cloned().unwrap_or_default();
     let tpl = apply_frame_params(tpl_base, &fp);
+    let show = build_frame_show(&fp);
     let ctx = session()
         .lock()
-        .map(|s| build_render_ctx(&s))
+        .map(|mut s| get_render_ctx(&mut s, show))
         .unwrap_or_else(|_| render::Ctx {
             bold: None,
             reg: None,
@@ -334,18 +441,20 @@ pub extern "system" fn Java_com_gleamstudio_app_engine_GleamEngine_nativeExportF
         if let Some(ref v) = fp.ov_model { if !v.is_empty() { m.ov_model = Some(v.clone()); } }
         if let Some(ref v) = fp.ov_params { if !v.is_empty() { m.ov_params = Some(v.clone()); } }
         if let Some(ref v) = fp.ov_artist { if !v.is_empty() { m.ov_artist = Some(v.clone()); } }
+        if let Some(ref v) = fp.ov_gps { if !v.is_empty() { m.ov_gps = Some(v.clone()); } }
 
         let tpls = render::templates_all();
         let tpl = apply_frame_params(tpls.get(&tid).cloned().unwrap_or_default(), &fp);
-        let ctx = session().lock().map(|s| build_render_ctx(&s)).map_err(|_| "锁异常")?;
+        let show = build_frame_show(&fp);
+        let ctx = session().lock().map(|mut s| get_render_ctx(&mut s, show)).map_err(|_| "锁异常")?;
         let rendered = render::render(&scaled, &m, &tpl, &ctx);
-        let mut buf = encode_jpeg(&rendered, quality.clamp(60, 100) as u8)?;
+        let fmt_str = fp.format.as_deref().unwrap_or_else(|| if out_str.ends_with(".png") { "png" } else { "jpg" });
+        let (mut buf, ext) = encode_output(&rendered, fmt_str, quality.clamp(60, 100) as u8)?;
         if let Some(ic) = icc::read_icc(Path::new(&path_str)) {
-            buf = icc::attach_icc(buf, &ic, "jpg");
+            buf = icc::attach_icc(buf, &ic, ext);
         }
-        if let Some(tiff) = exif_write::read_exif(Path::new(&path_str)) {
-            buf = exif_write::attach_with_mode(buf, &tiff, "jpg", false);
-        }
+        let exif_mode = fp.exif_mode.as_deref().unwrap_or("keep");
+        buf = apply_exif(buf, Path::new(&path_str), ext, exif_mode);
         std::fs::write(&out_str, buf).map_err(|e| e.to_string())?;
         Ok(())
     })();
@@ -490,13 +599,16 @@ pub extern "system" fn Java_com_gleamstudio_app_engine_GleamEngine_nativeExportD
             develop::apply_develop(&full, &recipe)
         };
         let scaled = if max_side > 0 { fit_max(&edited, max_side as u32) } else { edited };
-        let mut buf = encode_jpeg(&scaled, quality.clamp(60, 100) as u8)?;
+        let fmt_str = if out_str.ends_with(".png") { "png" } else { "jpg" };
+        let (mut buf, ext) = encode_output(&scaled, fmt_str, quality.clamp(60, 100) as u8)?;
         if let Some(ic) = icc::read_icc(p) {
-            buf = icc::attach_icc(buf, &ic, "jpg");
+            buf = icc::attach_icc(buf, &ic, ext);
         }
-        if let Some(tiff) = exif_write::read_exif(p) {
-            buf = exif_write::attach_with_mode(buf, &tiff, "jpg", false);
-        }
+        let exif_mode = serde_json::from_str::<serde_json::Value>(&rjson)
+            .ok()
+            .and_then(|v| v.get("_exif_mode").and_then(|m| m.as_str()).map(|s| s.to_string()))
+            .unwrap_or_else(|| "keep".to_string());
+        buf = apply_exif(buf, p, ext, &exif_mode);
         std::fs::write(&out_str, buf).map_err(|e| e.to_string())?;
         Ok(())
     })();
@@ -518,6 +630,9 @@ pub extern "system" fn Java_com_gleamstudio_app_engine_GleamEngine_nativeRelease
         s.dev_path = None;
         s.dev_rgb = None;
         s.dev_lin = None;
+        s.frame_path = None;
+        s.frame_rgb = None;
+        s.collage_cache.clear();
     }
 }
 
@@ -577,6 +692,9 @@ struct CollageReq {
     /// 贴纸图层（PNG 路径）
     #[serde(default)]
     stickers: Vec<StickerIn>,
+    /// 导出格式："jpg" / "png"
+    #[serde(default)]
+    format: String,
 }
 
 fn half_f32() -> f32 {
@@ -695,8 +813,8 @@ fn aspect_of(s: &str) -> collage::CollageAspect {
     }
 }
 
-/// 解析请求并合成一次拼图，返回 RGBA 画布
-fn run_collage(req: &CollageReq, target: u32) -> Result<image::RgbaImage, String> {
+/// 解析请求并合成一次拼图，返回 RGBA 画布（预览模式自动命中内存图片与字体缓存）
+fn run_collage(req: &CollageReq, target: u32, is_preview: bool) -> Result<image::RgbaImage, String> {
     let layout = collage::layout_by_id(&req.layout_id)
         .ok_or_else(|| format!("未知版式: {}", req.layout_id))?;
 
@@ -749,19 +867,45 @@ fn run_collage(req: &CollageReq, target: u32) -> Result<image::RgbaImage, String
 
     let mut owned: Vec<Option<DynamicImage>> = Vec::with_capacity(n);
     for i in 0..n {
-        let img = req
-            .paths
-            .get(i)
-            .and_then(|p| p.as_ref())
-            .and_then(|p| load_rgb_oriented(Path::new(p)))
-            .map(DynamicImage::ImageRgb8);
+        let path_opt = req.paths.get(i).and_then(|p| p.as_ref());
+        let img = match path_opt {
+            Some(path_str) if is_preview => {
+                let cached = session().lock().ok().and_then(|s| s.collage_cache.get(path_str).cloned());
+                if let Some(im) = cached {
+                    Some(im)
+                } else {
+                    let loaded = load_rgb_oriented(Path::new(path_str))
+                        .map(|rgb| DynamicImage::ImageRgb8(fit_max(&rgb, 1600)));
+                    if let (Some(ref im), Ok(mut s)) = (&loaded, session().lock()) {
+                        if s.collage_cache.len() >= 16 {
+                            s.collage_cache.clear();
+                        }
+                        s.collage_cache.insert(path_str.clone(), im.clone());
+                    }
+                    loaded
+                }
+            }
+            Some(path_str) => {
+                // 按目标画布与单格占比计算单图安全解码上限，防止 9 张 24MP 原图同时驻留内存导致 OOM
+                let slot_ratio = layout
+                    .slots
+                    .get(i)
+                    .map(|sl| sl.w.max(sl.h).clamp(0.25, 1.0))
+                    .unwrap_or(0.5);
+                let slot_limit = ((target as f32 * slot_ratio * 1.5).round() as u32)
+                    .clamp(1200, target.max(1200));
+                load_rgb_oriented(Path::new(path_str))
+                    .map(|rgb| DynamicImage::ImageRgb8(fit_max(&rgb, slot_limit)))
+            }
+            None => None,
+        };
         owned.push(img);
     }
     let refs: Vec<Option<&DynamicImage>> = owned.iter().map(|o| o.as_ref()).collect();
 
     let resolver_ctx = {
-        let s = session().lock().map_err(|_| "session 锁失败".to_string())?;
-        build_render_ctx(&s)
+        let mut s = session().lock().map_err(|_| "session 锁失败".to_string())?;
+        get_render_ctx(&mut s, render::Show::default())
     };
     let resolver = |_name: Option<&str>| resolver_ctx.reg.clone();
     let (img, _hb) =
@@ -805,8 +949,8 @@ pub extern "system" fn Java_com_gleamstudio_app_engine_CollageEngine_nativeRende
         } else {
             req.max_side.min(2000)
         };
-        let img = run_collage(&req, target)?;
-        encode_jpeg(&DynamicImage::ImageRgba8(img).to_rgb8(), 90)
+        let img = run_collage(&req, target, true)?;
+        encode_jpeg(&DynamicImage::ImageRgba8(img).to_rgb8(), 88)
     })();
     match bytes {
         Ok(b) => ret_bytes(&mut env, &b),
@@ -828,10 +972,17 @@ pub extern "system" fn Java_com_gleamstudio_app_engine_CollageEngine_nativeExpor
             return Err("out_path 不能为空".into());
         }
         let target = if req.max_side == 0 { 4096 } else { req.max_side };
-        let img = run_collage(&req, target)?;
+        let img = run_collage(&req, target, false)?;
         let (w, h) = (img.width(), img.height());
         let rgb = DynamicImage::ImageRgba8(img).to_rgb8();
-        let buf = encode_jpeg(&rgb, req.quality.clamp(50, 100))?;
+        let fmt_str = if !req.format.is_empty() {
+            req.format.as_str()
+        } else if req.out_path.ends_with(".png") {
+            "png"
+        } else {
+            "jpg"
+        };
+        let (buf, _ext) = encode_output(&rgb, fmt_str, req.quality.clamp(50, 100))?;
         std::fs::write(&req.out_path, buf).map_err(|e| e.to_string())?;
         Ok((w, h))
     })();

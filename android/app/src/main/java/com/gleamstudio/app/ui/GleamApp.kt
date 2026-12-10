@@ -1,43 +1,114 @@
 package com.gleamstudio.app.ui
 
 import android.graphics.Bitmap
-import android.widget.Toast
-import androidx.compose.foundation.Image
+import android.net.Uri
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Photo
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import kotlin.math.abs
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.gleamstudio.app.engine.*
+import com.gleamstudio.app.engine.CollageEngine
+import com.gleamstudio.app.engine.CollageLayout
+import com.gleamstudio.app.engine.CollageParams
+import com.gleamstudio.app.engine.CollageSlot
+import com.gleamstudio.app.engine.CollageSticker
+import com.gleamstudio.app.engine.CollageText
+import com.gleamstudio.app.engine.DevelopPreset
+import com.gleamstudio.app.engine.EditRecipe
+import com.gleamstudio.app.engine.FrameTemplate
+import com.gleamstudio.app.engine.GleamEngine
+import com.gleamstudio.app.engine.Histogram256
+import com.gleamstudio.app.engine.StickerItem
+import com.gleamstudio.app.engine.TextPreset
+import com.gleamstudio.app.storage.GleamPrefs
 import com.gleamstudio.app.storage.MediaBridge
+import com.gleamstudio.app.storage.ThemeMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -46,1249 +117,1166 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-enum class WorkMode(val label: String) {
-    FRAME("相框"),
-    DEVELOP("修图"),
-    COLLAGE("拼图")
+enum class WorkMode(val label: String, val icon: ImageVector) {
+    FRAME("相框", Icons.Default.Photo),
+    DEVELOP("修图", Icons.Default.Tune),
+    COLLAGE("拼图", Icons.Default.GridView)
 }
+
+/** 撤销/重做快照（覆盖三大工作台参数） */
+private data class HistorySnapshot(
+    val mode: WorkMode,
+    val curTplId: String,
+    val frameBar: Float,
+    val frameRatio: Float,
+    val frameRadius: Float,
+    val frameColor: Triple<Int, Int, Int>,
+    val frameExtras: FrameExtras,
+    val recipe: EditRecipe,
+    val colLayoutId: String,
+    val colAspect: String,
+    val colPad: Float,
+    val colGutter: Float,
+    val colRadius: Float,
+    val colColor: Triple<Int, Int, Int>,
+    val collageSlots: List<CollageSlot>,
+    val colTexts: List<CollageText>,
+    val colStickers: List<CollageSticker>
+)
 
 @Composable
 fun GleamApp(
     selectedPhoto: File?,
-    collagePhotos: List<File>,
+    collagePhotos: List<File?>,
     onPickPhoto: () -> Unit,
-    onPickCollage: () -> Unit
+    onPickRaw: () -> Unit,
+    onPickCollage: () -> Unit,
+    onPickSlotPhoto: (Int) -> Unit,
+    onClearSlotPhoto: (Int) -> Unit,
+    onClearCollage: () -> Unit,
+    onShuffleCollage: () -> Unit,
+    onSwapPhotos: (Int, Int) -> Unit,
+    onRestoreCollagePhotos: (List<File?>) -> Unit,
+    onSendPhotoToCollage: (File) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
 
-    var darkTheme by remember { mutableStateOf(true) }
+    // 全局设置（持久化到 SharedPreferences）
+    var settings by remember { mutableStateOf(GleamPrefs.load(context)) }
+    var showSettings by remember { mutableStateOf(false) }
+    var cacheBytes by remember { mutableStateOf(0L) }
+
+    val systemDark = isSystemInDarkTheme()
+    val darkTheme = when (settings.themeMode) {
+        ThemeMode.SYSTEM -> systemDark
+        ThemeMode.DARK -> true
+        ThemeMode.LIGHT -> false
+    }
+    LaunchedEffect(settings.hapticsEnabled) {
+        SliderBus.hapticsEnabled = settings.hapticsEnabled
+    }
+
+
     var mode by remember { mutableStateOf(WorkMode.FRAME) }
-    var busy by remember { mutableStateOf(false) }
+    var immersive by remember { mutableStateOf(false) }
+    var drawerLevel by remember { mutableIntStateOf(1) } // 0=缩到最底只留手柄与子标签 1=默认半展开 2=展开高抽屉
 
-    // 引擎数据
+    // 相框工作台状态
     var templates by remember { mutableStateOf<List<FrameTemplate>>(emptyList()) }
-    var presets by remember { mutableStateOf<List<DevelopPreset>>(emptyList()) }
-
-    // 相框状态
-    var curTplId by remember { mutableStateOf("classic") }
+    var curTplId by remember { mutableStateOf("classic_white") }
     var frameBar by remember { mutableFloatStateOf(10f) }
     var frameRatio by remember { mutableFloatStateOf(2f) }
     var frameRadius by remember { mutableFloatStateOf(0f) }
     var frameColor by remember { mutableStateOf(Triple(255, 255, 255)) }
-    var frameBmp by remember { mutableStateOf<Bitmap?>(null) }
+    var frameExtras by remember { mutableStateOf(FrameExtras()) }
+    var frameSubTab by remember { mutableIntStateOf(0) }
 
-    // 拼图状态
-    var colLayouts by remember { mutableStateOf<List<CollageLayout>>(emptyList()) }
+    // 修图工作台状态
+    var presets by remember { mutableStateOf<List<DevelopPreset>>(emptyList()) }
+    var recipe by remember { mutableStateOf(EditRecipe()) }
+    var devSubTab by remember { mutableIntStateOf(0) }
+    var isRaw14Bit by remember { mutableStateOf(false) }
+    var abOriginal by remember { mutableStateOf(false) }
+    var histogram by remember { mutableStateOf(Histogram256()) }
+
+    // 拼图工作台状态
+    var collageLayouts by remember { mutableStateOf<List<CollageLayout>>(emptyList()) }
     var colLayoutId by remember { mutableStateOf("c4-grid") }
     var colAspect by remember { mutableStateOf("square1x1") }
     var colPad by remember { mutableFloatStateOf(2.4f) }
     var colGutter by remember { mutableFloatStateOf(1.6f) }
     var colRadius by remember { mutableFloatStateOf(2.0f) }
     var colColor by remember { mutableStateOf(Triple(255, 255, 255)) }
-    var colSlots by remember { mutableStateOf<List<CollageSlot>>(emptyList()) }
-    var colSubTab by remember { mutableIntStateOf(0) } // 0=版式 1=文字 2=贴纸
+    var colSubTab by remember { mutableIntStateOf(0) }
+    var collageSlots by remember { mutableStateOf<List<CollageSlot>>(emptyList()) }
+    var colSelSlot by remember { mutableStateOf<Int?>(null) }
+    var colSwapFrom by remember { mutableStateOf<Int?>(null) }
     var colTexts by remember { mutableStateOf<List<CollageText>>(emptyList()) }
     var colStickers by remember { mutableStateOf<List<CollageSticker>>(emptyList()) }
-    var colSel by remember { mutableStateOf<Long?>(null) }
-    var colSelSlot by remember { mutableStateOf<Int?>(null) }
-    val textPresets = remember { runCatching { CollageEngine.textPresets() }.getOrDefault(emptyList()) }
-    val stickerItems = remember { runCatching { CollageEngine.stickerList() }.getOrDefault(emptyList()) }
-    var colBmp by remember { mutableStateOf<Bitmap?>(null) }
+    var colSelLayer by remember { mutableStateOf<Long?>(null) }
+    var textPresets by remember { mutableStateOf<List<TextPreset>>(emptyList()) }
+    var stickerItems by remember { mutableStateOf<List<StickerItem>>(emptyList()) }
+    var quickEditTextId by remember { mutableStateOf<Long?>(null) }
 
-    // 修图状态
-    var recipe by remember { mutableStateOf(EditRecipe()) }
-    var devBmp by remember { mutableStateOf<Bitmap?>(null) }
-    var hist by remember { mutableStateOf(Histogram256()) }
-    var isRaw14Bit by remember { mutableStateOf(false) }
-    var devSubTab by remember { mutableIntStateOf(0) } // 0=调色, 1=细节降噪
+    // 预览图与原图对比底图
+    var previewBmp by remember { mutableStateOf<Bitmap?>(null) }
+    var originalBmp by remember { mutableStateOf<Bitmap?>(null) }
+    var isPreviewing by remember { mutableStateOf(false) }
+    var isExporting by remember { mutableStateOf(false) }
+    var isLoading by remember { mutableStateOf(false) }
+    var lastExportUri by remember { mutableStateOf<Uri?>(null) }
+    var lastExportMime by remember { mutableStateOf("image/jpeg") }
 
-    // 初始化模板与预设列表
+    // 撤销 / 重做栈（上限 30 步）
+    var undoStack by remember { mutableStateOf<List<HistorySnapshot>>(emptyList()) }
+    var redoStack by remember { mutableStateOf<List<HistorySnapshot>>(emptyList()) }
+
+    fun captureSnapshot() = HistorySnapshot(
+        mode, curTplId, frameBar, frameRatio, frameRadius, frameColor, frameExtras,
+        recipe, colLayoutId, colAspect, colPad, colGutter, colRadius, colColor,
+        collageSlots, colTexts, colStickers
+    )
+
+    fun pushUndo() {
+        val snap = captureSnapshot()
+        if (undoStack.lastOrNull() != snap) {
+            undoStack = (undoStack + snap).takeLast(30)
+            redoStack = emptyList()
+        }
+    }
+
+    fun applySnapshot(s: HistorySnapshot) {
+        mode = s.mode; curTplId = s.curTplId;
+        frameBar = s.frameBar; frameRatio = s.frameRatio; frameRadius = s.frameRadius
+        frameColor = s.frameColor; frameExtras = s.frameExtras
+        recipe = s.recipe
+        colLayoutId = s.colLayoutId; colAspect = s.colAspect
+        colPad = s.colPad; colGutter = s.colGutter; colRadius = s.colRadius; colColor = s.colColor
+        collageSlots = s.collageSlots; colTexts = s.colTexts; colStickers = s.colStickers
+    }
+
+    fun doUndo() {
+        val prev = undoStack.lastOrNull() ?: return
+        redoStack = (redoStack + captureSnapshot()).takeLast(30)
+        undoStack = undoStack.dropLast(1)
+        applySnapshot(prev)
+    }
+
+    fun doRedo() {
+        val next = redoStack.lastOrNull() ?: return
+        undoStack = (undoStack + captureSnapshot()).takeLast(30)
+        redoStack = redoStack.dropLast(1)
+        applySnapshot(next)
+    }
+
+    LaunchedEffect(Unit) {
+        SliderBus.onCommitStart = { pushUndo() }
+    }
+
+    // 首次加载内置模板 / 预设 / 拼图版式 / 贴纸
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             templates = GleamEngine.listFrameTemplates()
             presets = GleamEngine.listDevelopPresets()
-            colLayouts = try {
-                CollageEngine.listLayouts()
-            } catch (e: Throwable) {
-                android.util.Log.e("GleamApp", "listLayouts failed: " + e, e)
-                emptyList()
+            collageLayouts = CollageEngine.listLayouts()
+            textPresets = CollageEngine.textPresets()
+            stickerItems = CollageEngine.stickerList()
+            if (templates.isNotEmpty() && templates.none { it.id == curTplId }) {
+                curTplId = templates.first().id
             }
         }
     }
 
-    fun buildCollageParams(): CollageParams {
-        val n = colLayouts.firstOrNull { it.id == colLayoutId }?.slots ?: 1
-        val paths = List(n) { i -> collagePhotos.getOrNull(i)?.absolutePath }
-        val sl = List(n) { i -> colSlots.getOrNull(i) ?: CollageSlot() }
-        return CollageParams(
+    // 读取带 EXIF 方向校正的缩略原图（相框模式长按对比；修图模式打开 RAW 后由 Rust 生成精准原图）
+    LaunchedEffect(selectedPhoto) {
+        if (selectedPhoto == null) {
+            originalBmp = null
+            return@LaunchedEffect
+        }
+        originalBmp = withContext(Dispatchers.IO) {
+            MediaBridge.decodeOrientedThumbnail(selectedPhoto, 1280)
+        }
+    }
+
+    // 切换修图照片时打开 Rust 14-bit RAW / RGB 缓存
+    LaunchedEffect(mode, selectedPhoto, settings.previewQuality) {
+        if (mode == WorkMode.DEVELOP && selectedPhoto != null) {
+            isLoading = true
+            val res = withContext(Dispatchers.IO) {
+                GleamEngine.openDevelop(selectedPhoto.absolutePath, settings.previewQuality.settleSide)
+            }
+            if (res.ok) {
+                isRaw14Bit = res.isRaw14Bit
+                recipe = res.recipe
+                // 用零配方走 Rust 生成精准的 14-bit RAW / EXIF 校正原图，确保长按与 A/B 对比 100% 准确
+                val zeroPrev = withContext(Dispatchers.IO) {
+                    GleamEngine.renderDevelopPreview(EditRecipe())
+                }
+                if (zeroPrev.bitmap != null) originalBmp = zeroPrev.bitmap
+            }
+            isLoading = false
+        }
+    }
+
+    fun frameParamsJson(includeExport: Boolean = false): String = JSONObject().apply {
+        put("bar", frameBar.toDouble())
+        put("ratio", frameRatio.toDouble())
+        put("radius", frameRadius.toDouble())
+        put("color", JSONArray(listOf(frameColor.first, frameColor.second, frameColor.third)))
+        put("show_model", frameExtras.showModel)
+        put("show_params", frameExtras.showParams)
+        put("show_lens", frameExtras.showLens)
+        put("show_author", frameExtras.showAuthor)
+        put("show_date", frameExtras.showDate)
+        put("show_gps", frameExtras.showGps)
+        put("show_logo", frameExtras.showLogo)
+        if (frameExtras.ovModel.isNotBlank()) put("ov_model", frameExtras.ovModel)
+        if (frameExtras.ovParams.isNotBlank()) put("ov_params", frameExtras.ovParams)
+        if (frameExtras.ovArtist.isNotBlank()) put("ov_artist", frameExtras.ovArtist)
+        if (frameExtras.ovGps.isNotBlank()) put("ov_gps", frameExtras.ovGps)
+        if (includeExport) {
+            put("exif_mode", settings.exifMode.wire)
+            put("format", settings.exportFormat.ext)
+        }
+    }.toString()
+
+    // 渲染相框预览（拖动时降档 + 松手补高清；Rust 端已缓存原图与字体）
+    LaunchedEffect(
+        mode, selectedPhoto, curTplId, frameBar, frameRatio, frameRadius, frameColor, frameExtras,
+        SliderBus.interacting, SliderBus.commitTick, settings.previewQuality
+    ) {
+        if (mode != WorkMode.FRAME || selectedPhoto == null) return@LaunchedEffect
+        val fast = SliderBus.interacting
+        if (fast) delay(28)
+        isPreviewing = !fast
+        val side = if (fast) settings.previewQuality.dragSide else settings.previewQuality.settleSide
+        val pJson = frameParamsJson(false)
+        previewBmp = withContext(Dispatchers.IO) {
+            GleamEngine.renderFramePreview(selectedPhoto.absolutePath, curTplId, pJson, side)
+        }
+        isPreviewing = false
+    }
+
+    // 渲染修图预览 + 256 级直方图
+    LaunchedEffect(mode, selectedPhoto, recipe, abOriginal, SliderBus.interacting, SliderBus.commitTick) {
+        if (mode != WorkMode.DEVELOP || selectedPhoto == null) return@LaunchedEffect
+        if (abOriginal) {
+            previewBmp = originalBmp
+            return@LaunchedEffect
+        }
+        val fast = SliderBus.interacting
+        if (fast) delay(24)
+        var res = withContext(Dispatchers.IO) {
+            GleamEngine.renderDevelopPreview(recipe)
+        }
+        // 若此前因系统 onTrimMemory 释放了 Rust RAW 缓存，自动无感重建并重渲一次
+        if (res.bitmap == null) {
+            val reopened = withContext(Dispatchers.IO) {
+                GleamEngine.openDevelop(selectedPhoto.absolutePath, settings.previewQuality.settleSide)
+            }
+            if (reopened.ok) {
+                res = withContext(Dispatchers.IO) { GleamEngine.renderDevelopPreview(recipe) }
+            }
+        }
+        if (res.bitmap != null) {
+            previewBmp = res.bitmap
+            histogram = res.histogram
+        }
+    }
+
+    // 渲染拼图预览（文字/贴纸拖动期间完全不触发这里，松手提交后才渲染一次）
+    LaunchedEffect(
+        mode, collagePhotos, colLayoutId, colAspect, colPad, colGutter, colRadius, colColor,
+        collageSlots, colTexts, colStickers, SliderBus.interacting, SliderBus.commitTick, settings.previewQuality
+    ) {
+        if (mode != WorkMode.COLLAGE) return@LaunchedEffect
+        val fast = SliderBus.interacting
+        if (fast) delay(28)
+        isPreviewing = !fast
+        val side = if (fast) settings.previewQuality.dragSide else settings.previewQuality.settleSide
+        val params = CollageParams(
             layoutId = colLayoutId,
             aspect = colAspect,
             outerPad = colPad,
             gutter = colGutter,
             radius = colRadius,
-                color = colColor,
+            color = colColor,
+            paths = collagePhotos.map { it?.absolutePath },
+            slots = collageSlots,
             texts = colTexts,
-            stickers = colStickers,
-            paths = paths,
-            slots = sl
+            stickers = colStickers
         )
+        previewBmp = withContext(Dispatchers.IO) {
+            CollageEngine.renderPreview(params, side)
+        }
+        isPreviewing = false
     }
 
-    fun buildFrameParamsJson(): String = JSONObject().apply {
-        put("bar", frameBar.toDouble())
-        put("ratio", frameRatio.toDouble())
-        put("radius", frameRadius.toDouble())
-        put("color", JSONArray(listOf(frameColor.first, frameColor.second, frameColor.third)))
-    }.toString()
-
-    // 拼图：拖动中 30ms 节流 720px，松手补一帧 1280px
-    LaunchedEffect(colLayoutId, colAspect, colPad, colGutter, colRadius, colColor, collagePhotos, colTexts, colStickers, SliderBus.commitTick) {
-        if (mode != WorkMode.COLLAGE) return@LaunchedEffect
-        if (collagePhotos.isEmpty()) {
-            colBmp = null
-            return@LaunchedEffect
+    // 同步拼图格子数组长度与当前版式槽位数
+    val curLayout = collageLayouts.firstOrNull { it.id == colLayoutId }
+    val slotCount = curLayout?.slots ?: 4
+    LaunchedEffect(slotCount) {
+        if (collageSlots.size != slotCount) {
+            collageSlots = List(slotCount) { i -> collageSlots.getOrNull(i) ?: CollageSlot() }
         }
-        if (SliderBus.interacting) delay(30)
-        val side = if (SliderBus.interacting) 720 else 1280
-        val p = buildCollageParams()
-        withContext(Dispatchers.IO) { colBmp = CollageEngine.renderPreview(p, side) }
-    }
-
-    // 切换照片时刷新预览
-    LaunchedEffect(selectedPhoto, mode) {
-        val f = selectedPhoto ?: return@LaunchedEffect
-        busy = true
-        withContext(Dispatchers.IO) {
-            when (mode) {
-                WorkMode.FRAME -> {
-                    frameBmp = GleamEngine.renderFramePreview(f.absolutePath, curTplId, buildFrameParamsJson(), 1280)
-                }
-                WorkMode.DEVELOP -> {
-                    val info = GleamEngine.openDevelop(f.absolutePath, 1280)
-                    if (info.ok) {
-                        isRaw14Bit = info.isRaw14Bit
-                        recipe = info.recipe
-                        val res = GleamEngine.renderDevelopPreview(info.recipe)
-                        devBmp = res.bitmap
-                        hist = res.histogram
-                    }
-                }
-                WorkMode.COLLAGE -> Unit
-            }
-        }
-        busy = false
-    }
-
-    // 相框参数变化自动重绘：拖动中 30ms 节流 + 720px，松手再补一帧 1600px 高清
-    LaunchedEffect(curTplId, frameBar, frameRatio, frameRadius, frameColor, SliderBus.commitTick) {
-        val f = selectedPhoto ?: return@LaunchedEffect
-        if (mode != WorkMode.FRAME) return@LaunchedEffect
-        if (SliderBus.interacting) delay(30)
-        val side = if (SliderBus.interacting) 720 else 1600
-        withContext(Dispatchers.IO) {
-            frameBmp = GleamEngine.renderFramePreview(f.absolutePath, curTplId, buildFrameParamsJson(), side)
-        }
-    }
-
-    // 修图参数变化自动重绘：拖动中 30ms 节流，松手补渲一帧
-    LaunchedEffect(recipe, SliderBus.commitTick) {
-        if (selectedPhoto == null || mode != WorkMode.DEVELOP) return@LaunchedEffect
-        if (SliderBus.interacting) delay(30)
-        withContext(Dispatchers.IO) {
-            val res = GleamEngine.renderDevelopPreview(recipe)
-            devBmp = res.bitmap
-            hist = res.histogram
-        }
+        if (colSelSlot != null && colSelSlot!! >= slotCount) colSelSlot = null
     }
 
     fun doExport() {
-        // 拼图工作台只选了多图列表而没有「单张照片」，用第一张命名
-        val f = selectedPhoto ?: collagePhotos.firstOrNull() ?: return
+        if (isExporting) return
         scope.launch {
-            busy = true
-            val outTmp = File(context.cacheDir, "export_${System.currentTimeMillis()}.jpg")
+            isExporting = true
+            val ext = settings.exportFormat.ext
+            val mime = settings.exportFormat.mime
+            val stamp = System.currentTimeMillis()
+            val tmp = File(context.cacheDir, "export_${mode.name.lowercase()}_$stamp.$ext")
             val (ok, err) = withContext(Dispatchers.IO) {
                 when (mode) {
-                    WorkMode.FRAME -> GleamEngine.exportFrame(f.absolutePath, outTmp.absolutePath, curTplId, buildFrameParamsJson())
-                    WorkMode.DEVELOP -> GleamEngine.exportDevelop(f.absolutePath, outTmp.absolutePath, recipe)
-                    WorkMode.COLLAGE -> CollageEngine.export(buildCollageParams(), outTmp.absolutePath, 95, 0)
+                    WorkMode.FRAME -> {
+                        val p = selectedPhoto ?: return@withContext false to "请先选择照片"
+                        GleamEngine.exportFrame(
+                            p.absolutePath, tmp.absolutePath, curTplId,
+                            frameParamsJson(includeExport = true),
+                            settings.jpegQuality, settings.exportMaxSide
+                        )
+                    }
+                    WorkMode.DEVELOP -> {
+                        val p = selectedPhoto ?: return@withContext false to "请先选择照片"
+                        GleamEngine.exportDevelop(
+                            p.absolutePath, tmp.absolutePath, recipe,
+                            settings.jpegQuality, settings.exportMaxSide, settings.exifMode.wire
+                        )
+                    }
+                    WorkMode.COLLAGE -> {
+                        val params = CollageParams(
+                            layoutId = colLayoutId,
+                            aspect = colAspect,
+                            outerPad = colPad,
+                            gutter = colGutter,
+                            radius = colRadius,
+                            color = colColor,
+                            paths = collagePhotos.map { it?.absolutePath },
+                            slots = collageSlots,
+                            texts = colTexts,
+                            stickers = colStickers
+                        )
+                        val colMax = if (settings.exportMaxSide == 0) 4096 else settings.exportMaxSide
+                        CollageEngine.export(params, tmp.absolutePath, settings.jpegQuality, colMax, ext)
+                    }
                 }
             }
-            val saved = if (ok) {
-                val tag = when (mode) {
-                    WorkMode.FRAME -> "frame"
-                    WorkMode.DEVELOP -> "dev"
-                    WorkMode.COLLAGE -> "collage"
-                }
+            val savedUri = if (ok) {
                 withContext(Dispatchers.IO) {
-                    MediaBridge.saveToGallery(context, outTmp, "${f.nameWithoutExtension}_gleam_${tag}.jpg")
+                    MediaBridge.saveToGallery(context, tmp, "Gleam_${mode.name}_$stamp.$ext", mime)
                 }
-            } else false
-            outTmp.delete()
-            busy = false
-            Toast.makeText(
-                context,
-                if (saved) "已保存到相册 DCIM/拾光室" else "导出失败: $err",
-                Toast.LENGTH_SHORT
-            ).show()
+            } else null
+            isExporting = false
+
+            if (savedUri != null) {
+                lastExportUri = savedUri
+                lastExportMime = mime
+                val res = snackbar.showSnackbar(
+                    message = "已导出至 DCIM/拾光室（${settings.exportFormat.label}）",
+                    actionLabel = "查看",
+                    duration = SnackbarDuration.Long
+                )
+                if (res == SnackbarResult.ActionPerformed) {
+                    MediaBridge.openInGallery(context, savedUri, mime)
+                }
+            } else {
+                snackbar.showSnackbar("导出失败：${err.ifBlank { "写入相册异常" }}")
+            }
+        }
+    }
+
+    fun doSaveRecipeSidecar() {
+        val p = selectedPhoto ?: return
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                runCatching {
+                    val out = File(MediaBridge.recipesDir(context), "${p.name}.gs.json")
+                    out.writeText(recipe.toJson())
+                    out.name
+                }.getOrNull()
+            }
+            snackbar.showSnackbar(if (saved != null) "已保存配方：$saved" else "配方保存失败")
+        }
+    }
+
+    fun doSaveCollageProject() {
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = MediaBridge.projectsDir(context)
+                    val f = File(dir, "latest.gsc.json")
+                    val params = CollageParams(
+                        layoutId = colLayoutId, aspect = colAspect,
+                        outerPad = colPad, gutter = colGutter, radius = colRadius, color = colColor,
+                        paths = collagePhotos.map { it?.absolutePath },
+                        slots = collageSlots, texts = colTexts, stickers = colStickers
+                    )
+                    f.writeText(params.toJson(0))
+                    true
+                }.getOrDefault(false)
+            }
+            snackbar.showSnackbar(if (ok) "拼图工程已保存" else "保存失败")
+        }
+    }
+
+    fun doOpenCollageProject() {
+        scope.launch {
+            val loadedPair = withContext(Dispatchers.IO) {
+                runCatching {
+                    val f = File(MediaBridge.projectsDir(context), "latest.gsc.json")
+                    if (!f.exists()) return@runCatching null
+                    val raw = f.readText()
+                    val params = CollageParams.fromJson(raw)
+                    val arr = JSONObject(raw).optJSONArray("paths")
+                    val files = if (arr == null) emptyList() else List(arr.length()) { idx ->
+                        val ps = arr.optString(idx, "")
+                        if (ps.isNotBlank() && File(ps).exists()) File(ps) else null
+                    }
+                    params to files
+                }.getOrNull()
+            }
+            if (loadedPair != null) {
+                val (loaded, restoredFiles) = loadedPair
+                pushUndo()
+                colLayoutId = loaded.layoutId
+                colAspect = loaded.aspect
+                colPad = loaded.outerPad
+                colGutter = loaded.gutter
+                colRadius = loaded.radius
+                colColor = loaded.color
+                if (loaded.slots.isNotEmpty()) collageSlots = loaded.slots
+                colTexts = loaded.texts
+                colStickers = loaded.stickers
+                if (restoredFiles.any { it != null }) onRestoreCollagePhotos(restoredFiles)
+                val miss = restoredFiles.count { it == null }
+                snackbar.showSnackbar(if (miss > 0) "已恢复工程（$miss 张原图已清理，可点击空格重选）" else "已完整恢复拼图工程与照片")
+            } else {
+                snackbar.showSnackbar("还没有保存过拼图工程")
+            }
+        }
+    }
+
+    val canvasBadge = when {
+        mode == WorkMode.DEVELOP && abOriginal -> "原图对比"
+        mode == WorkMode.DEVELOP && isRaw14Bit -> "14-bit RAW"
+        mode == WorkMode.COLLAGE -> "${collagePhotos.count { it != null }}/$slotCount 张"
+        else -> null
+    }
+
+    val canExport = if (mode == WorkMode.COLLAGE) collagePhotos.any { it != null } else selectedPhoto != null
+
+    // 共用画布组件（消除平板/手机双份 175 行复制粘贴）
+    @Composable
+    fun SharedCanvas(modifier: Modifier) {
+        ZoomableCanvas(
+            bitmap = previewBmp,
+            resetKey = Pair(mode, selectedPhoto?.absolutePath),
+            originalBitmap = if (mode != WorkMode.COLLAGE) originalBmp else null,
+            badge = canvasBadge,
+            busy = isPreviewing || isLoading || isExporting,
+            isCollage = mode == WorkMode.COLLAGE,
+            onPickPhoto = { if (mode == WorkMode.COLLAGE) onPickCollage() else onPickPhoto() },
+            onPickRaw = onPickRaw,
+            rects = if (mode == WorkMode.COLLAGE) curLayout?.rects else null,
+            slotFilled = List(slotCount) { i -> collagePhotos.getOrNull(i) != null },
+            collagePadPct = colPad,
+            collageGutterPct = colGutter,
+            collageRadiusPct = colRadius,
+            selSlot = if (mode == WorkMode.COLLAGE) colSelSlot else null,
+            swapFromSlot = if (mode == WorkMode.COLLAGE) colSwapFrom else null,
+            onPickSlot = { idx ->
+                val from = colSwapFrom
+                if (from != null && idx != null && from != idx) {
+                    pushUndo()
+                    onSwapPhotos(from, idx)
+                    colSwapFrom = null
+                    colSelSlot = idx
+                } else {
+                    colSwapFrom = null
+                    colSelSlot = idx
+                }
+            },
+            onPickEmptySlot = { idx ->
+                colSwapFrom = null
+                onPickSlotPhoto(idx)
+            },
+            onSlotGesture = { idx, dx, dy, zm ->
+                if (idx in collageSlots.indices) {
+                    collageSlots = collageSlots.mapIndexed { i, s ->
+                        if (i == idx) s.copy(
+                            panX = (s.panX + dx).coerceIn(-1f, 1f),
+                            panY = (s.panY + dy).coerceIn(-1f, 1f),
+                            zoom = (s.zoom * zm).coerceIn(1f, 4f)
+                        ) else s
+                    }
+                }
+            },
+            onSlotAction = { idx, act ->
+                when (act) {
+                    0 -> { // 旋转 90°
+                        pushUndo()
+                        collageSlots = collageSlots.mapIndexed { i, s ->
+                            if (i == idx) s.copy(rot = (s.rot + 1) % 4) else s
+                        }
+                    }
+                    1 -> { // 互换
+                        colSwapFrom = idx
+                    }
+                    2 -> { // 替换照片
+                        onPickSlotPhoto(idx)
+                    }
+                    3 -> { // 复位构图
+                        pushUndo()
+                        collageSlots = collageSlots.mapIndexed { i, s ->
+                            if (i == idx) CollageSlot() else s
+                        }
+                    }
+                    4 -> { // 清空此格
+                        pushUndo()
+                        onClearSlotPhoto(idx)
+                        collageSlots = collageSlots.mapIndexed { i, s ->
+                            if (i == idx) CollageSlot() else s
+                        }
+                        colSelSlot = null
+                    }
+                }
+            },
+            layerMode = mode == WorkMode.COLLAGE && (colSubTab == 2 || colSubTab == 3),
+            colTexts = colTexts,
+            colStickers = colStickers,
+            selLayerId = colSelLayer,
+            onLayerPick = { colSelLayer = it },
+            onCommitLayerTransform = { id, newX, newY, scaleMul, rotDelta ->
+                pushUndo()
+                if (colTexts.any { it.id == id }) {
+                    colTexts = colTexts.map { t ->
+                        if (t.id == id) t.copy(
+                            x = newX,
+                            y = newY,
+                            fontSize = (t.fontSize * scaleMul).coerceIn(0.02f, 0.16f),
+                            rotationDeg = ((t.rotationDeg + rotDelta + 180f) % 360f + 360f) % 360f - 180f
+                        ) else t
+                    }
+                } else {
+                    colStickers = colStickers.map { s ->
+                        if (s.id == id) s.copy(
+                            x = newX,
+                            y = newY,
+                            size = (s.size * scaleMul).coerceIn(0.05f, 0.65f),
+                            rotationDeg = ((s.rotationDeg + rotDelta + 180f) % 360f + 360f) % 360f - 180f
+                        ) else s
+                    }
+                }
+            },
+            onDeleteLayer = { id ->
+                pushUndo()
+                colTexts = colTexts.filter { it.id != id }
+                colStickers = colStickers.filter { it.id != id }
+                if (colSelLayer == id) colSelLayer = null
+            },
+            onDoubleTapText = { id -> quickEditTextId = id },
+            onToggleImmersive = { if (previewBmp != null) immersive = !immersive },
+            modifier = modifier
+        )
+    }
+
+    // 共用控制面板组件（二级子标签全部吸顶固定 + 工作台丝滑切换动画）
+    @Composable
+    fun SharedControlPanel(modifier: Modifier, headerDragModifier: Modifier = Modifier) {
+        AnimatedContent(
+            targetState = mode,
+            transitionSpec = {
+                val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
+                (fadeIn(tween(200)) + slideInHorizontally(tween(220)) { dir * it / 8 })
+                    .togetherWith(fadeOut(tween(140)) + slideOutHorizontally(tween(160)) { -dir * it / 10 })
+            },
+            label = "workModePanel",
+            modifier = modifier
+        ) { activeMode ->
+        when (activeMode) {
+            WorkMode.FRAME -> FramePanelContent(
+                subTab = frameSubTab,
+                onSubTab = { frameSubTab = it; if (drawerLevel == 0) drawerLevel = 1 },
+                templates = templates,
+                curTplId = curTplId,
+                onSelectTpl = { tpl ->
+                    pushUndo()
+                    curTplId = tpl.id
+                    frameBar = tpl.bar
+                    frameRatio = tpl.ratio
+                    frameRadius = tpl.radius
+                    frameColor = tpl.color
+                },
+                frameBar = frameBar, onBarChange = { frameBar = it },
+                frameRatio = frameRatio, onRatioChange = { frameRatio = it },
+                frameRadius = frameRadius, onRadiusChange = { frameRadius = it },
+                frameColor = frameColor, onColorChange = { pushUndo(); frameColor = it },
+                extras = frameExtras, onExtrasChange = { frameExtras = it },
+                hasPhoto = selectedPhoto != null,
+                onSendToDevelop = { mode = WorkMode.DEVELOP },
+                onSendToCollage = {
+                    selectedPhoto?.let { onSendPhotoToCollage(it) }
+                    mode = WorkMode.COLLAGE
+                },
+                modifier = Modifier.fillMaxSize(),
+                headerDragModifier = headerDragModifier
+            )
+            WorkMode.DEVELOP -> DevelopPanelContent(
+                dark = darkTheme,
+                hist = histogram,
+                presets = presets,
+                recipe = recipe,
+                onRecipeChange = { abOriginal = false; recipe = it },
+                subTab = devSubTab,
+                onSubTab = { devSubTab = it; if (drawerLevel == 0) drawerLevel = 1 },
+                abOriginal = abOriginal,
+                onToggleAb = { abOriginal = !abOriginal },
+                onResetRecipe = { pushUndo(); abOriginal = false; recipe = EditRecipe() },
+                onSaveRecipe = { doSaveRecipeSidecar() },
+                modifier = Modifier.fillMaxSize(),
+                headerDragModifier = headerDragModifier
+            )
+            WorkMode.COLLAGE -> CollagePanelContent(
+                subTab = colSubTab,
+                onSubTab = { colSubTab = it; colSwapFrom = null; if (drawerLevel == 0) drawerLevel = 1 },
+                collageLayouts = collageLayouts,
+                colLayoutId = colLayoutId,
+                onSelectLayout = { pushUndo(); colLayoutId = it },
+                colAspect = colAspect,
+                onAspect = { pushUndo(); colAspect = it },
+                colPad = colPad, onColPad = { colPad = it },
+                colGutter = colGutter, onColGutter = { colGutter = it },
+                colRadius = colRadius, onColRadius = { colRadius = it },
+                colColor = colColor, onColColor = { pushUndo(); colColor = it },
+                colCount = collagePhotos.count { it != null },
+                colTexts = colTexts,
+                onColTexts = { colTexts = it },
+                colStickers = colStickers,
+                onColStickers = { colStickers = it },
+                colSel = colSelLayer,
+                onColSel = { colSelLayer = it },
+                textPresets = textPresets,
+                stickerItems = stickerItems,
+                onAddSticker = { st ->
+                    scope.launch {
+                        val path = withContext(Dispatchers.IO) {
+                            CollageEngine.stickerPng(st.ch, MediaBridge.stickersDir(context))
+                        }
+                        if (path != null) {
+                            pushUndo()
+                            val item = CollageSticker(path = path)
+                            colStickers = colStickers + item
+                            colSelLayer = item.id
+                        }
+                    }
+                },
+                collageSlots = collageSlots,
+                onCollageSlots = { collageSlots = it },
+                colSelSlot = colSelSlot,
+                onColSelSlot = { colSelSlot = it },
+                onPickCollage = onPickCollage,
+                onClearCollage = { pushUndo(); onClearCollage(); colSelSlot = null },
+                onShuffleCollage = { pushUndo(); onShuffleCollage() },
+                onSaveProject = { doSaveCollageProject() },
+                onOpenProject = { doOpenCollageProject() },
+                onSwapSlot = { colSwapFrom = colSelSlot },
+                onOpenQuickTextEdit = { quickEditTextId = it },
+                modifier = Modifier.fillMaxSize(),
+                headerDragModifier = headerDragModifier
+            )
+        }
         }
     }
 
     GleamStudioTheme(darkTheme = darkTheme) {
-        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            // 手机 (<600dp) / 平板与折叠屏展开 (>=600dp) 自适应布局
-            BoxWithConstraints(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
-                val isTablet = maxWidth >= 600.dp
-                val previewBmp = when (mode) {
-                    WorkMode.FRAME -> frameBmp
-                    WorkMode.DEVELOP -> devBmp
-                    WorkMode.COLLAGE -> colBmp
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            snackbarHost = {
+                SnackbarHost(snackbar) { data ->
+                    Snackbar(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        action = {
+                            Row {
+                                data.visuals.actionLabel?.let { act ->
+                                    TextButton(onClick = { data.performAction() }) {
+                                        Text(act, color = GleamAccent, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                                if (lastExportUri != null && data.visuals.actionLabel == "查看") {
+                                    TextButton(onClick = {
+                                        lastExportUri?.let { MediaBridge.shareImage(context, it, lastExportMime) }
+                                        data.dismiss()
+                                    }) {
+                                        Text("分享", color = GleamAccent, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        }
+                    ) {
+                        Text(data.visuals.message, fontSize = 12.5.sp)
+                    }
                 }
+            }
+        ) { innerPad ->
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(bottom = innerPad.calculateBottomPadding())
+            ) {
+                val isTablet = maxWidth >= 600.dp
 
                 if (isTablet) {
-                    // ======== 平板 / 折叠屏横屏三区布局：左导航轨 + 中大画布 + 右 320dp 参数栏 ========
-                    Row(modifier = Modifier.fillMaxSize()) {
+                    // 平板三栏布局：左 NavigationRail（含撤销/重做/设置） + 中画布 + 右 320dp 吸顶参数栏
+                    Row(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                         NavigationRail(
                             containerColor = MaterialTheme.colorScheme.surface,
-                            header = {
-                                Text(
-                                    "拾光室",
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp,
-                                    color = GleamAccent,
-                                    modifier = Modifier.padding(vertical = 8.dp)
-                                )
-                            }
+                            modifier = Modifier.fillMaxHeight()
                         ) {
+                            Spacer(Modifier.height(8.dp))
+                            Text("拾光室", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = GleamAccent)
+                            Spacer(Modifier.height(14.dp))
                             WorkMode.entries.forEach { m ->
                                 NavigationRailItem(
                                     selected = mode == m,
-                                    onClick = { mode = m },
-                                    icon = {
-                                        Icon(
-                                            when (m) {
-                                                WorkMode.FRAME -> Icons.Default.CropOriginal
-                                                WorkMode.DEVELOP -> Icons.Default.Tune
-                                                WorkMode.COLLAGE -> Icons.Default.GridView
-                                            },
-                                            contentDescription = m.label
-                                        )
-                                    },
-                                    label = { Text(m.label, fontSize = 11.sp) }
+                                    onClick = { mode = m; immersive = false },
+                                    icon = { Icon(m.icon, contentDescription = m.label) },
+                                    label = { Text(m.label, fontSize = 11.sp) },
+                                    colors = NavigationRailItemDefaults.colors(
+                                        selectedIconColor = GleamAccent,
+                                        selectedTextColor = GleamAccent,
+                                        indicatorColor = GleamAccent.copy(alpha = 0.16f)
+                                    )
                                 )
                             }
                             Spacer(Modifier.weight(1f))
-                            IconButton(onClick = if (mode == WorkMode.COLLAGE) onPickCollage else onPickPhoto) {
-                                Icon(Icons.Default.PhotoLibrary, contentDescription = "选图")
+                            IconButton(onClick = { doUndo() }, enabled = undoStack.isNotEmpty()) {
+                                Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "撤销")
                             }
-                            IconButton(onClick = { darkTheme = !darkTheme }) {
-                                Icon(
-                                    if (darkTheme) Icons.Default.LightMode else Icons.Default.DarkMode,
-                                    contentDescription = "切换日夜模式"
-                                )
+                            IconButton(onClick = { doRedo() }, enabled = redoStack.isNotEmpty()) {
+                                Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "重做")
                             }
-                        }
-
-                        // 中央可缩放画布
-                        ZoomableCanvas(
-                            bitmap = previewBmp,
-                            busy = busy,
-                            badge = if (mode == WorkMode.DEVELOP && isRaw14Bit) "RAW 14-bit" else null,
-                            rects = if (mode == WorkMode.COLLAGE) colLayouts.firstOrNull { it.id == colLayoutId }?.rects else null,
-                            selSlot = if (mode == WorkMode.COLLAGE) colSelSlot else null,
-                            onPickSlot = { colSelSlot = it },
-                            onSlotGesture = { i, dx, dy, z ->
-                                val n = colLayouts.firstOrNull { it.id == colLayoutId }?.slots ?: colSlots.size
-                                if (i < n) {
-                                    val cur = colSlots.getOrNull(i) ?: CollageSlot()
-                                    val nl = MutableList(n) { j -> colSlots.getOrNull(j) ?: CollageSlot() }
-                                    nl[i] = cur.copy(
-                                        panX = (cur.panX + dx).coerceIn(-1f, 1f),
-                                        panY = (cur.panY + dy).coerceIn(-1f, 1f),
-                                        zoom = (cur.zoom * z).coerceIn(1f, 4f)
-                                    )
-                                    colSlots = nl
-                                    colSelSlot = i
+                            IconButton(onClick = { if (mode == WorkMode.COLLAGE) onPickCollage() else onPickPhoto() }) {
+                                Icon(Icons.Default.AddPhotoAlternate, contentDescription = "换图")
+                            }
+                            IconButton(onClick = {
+                                scope.launch {
+                                    cacheBytes = withContext(Dispatchers.IO) { MediaBridge.cacheSizeBytes(context) }
+                                    showSettings = true
                                 }
-                            },
-                            onPickPhoto = if (mode == WorkMode.COLLAGE) onPickCollage else onPickPhoto,
-                            modifier = Modifier.weight(1f).fillMaxHeight()
-                        )
-
-                        // 右侧 320dp 参数栏 + 底部固定导出
-                        Column(
-                            modifier = Modifier
-                                .width(320.dp)
-                                .fillMaxHeight()
-                                .background(MaterialTheme.colorScheme.surface)
-                                .padding(12.dp)
-                        ) {
-                            ControlPanelBody(
-                                mode = mode,
-                                dark = darkTheme,
-                                templates = templates,
-                                curTplId = curTplId,
-                                onSelectTpl = { t ->
-                                    curTplId = t.id
-                                    frameBar = t.bar
-                                    frameRatio = t.ratio
-                                    frameRadius = t.radius
-                                    frameColor = t.color
-                                },
-                                frameBar = frameBar, onBarChange = { frameBar = it },
-                                frameRatio = frameRatio, onRatioChange = { frameRatio = it },
-                                frameRadius = frameRadius, onRadiusChange = { frameRadius = it },
-                                frameColor = frameColor, onColorChange = { frameColor = it },
-                                hist = hist,
-                                presets = presets,
-                                recipe = recipe,
-                                onRecipeChange = { recipe = it },
-                                devSubTab = devSubTab,
-                                onDevSubTab = { devSubTab = it },
-                                collageLayouts = colLayouts,
-                                colLayoutId = colLayoutId,
-                                onSelectLayout = { id ->
-                                    colLayoutId = id
-                                    colSlots = emptyList()
-                                },
-                                colAspect = colAspect, onAspect = { colAspect = it },
-                                colPad = colPad, onColPad = { colPad = it },
-                                colGutter = colGutter, onColGutter = { colGutter = it },
-                                colRadius = colRadius, onColRadius = { colRadius = it },
-                                colColor = colColor, onColColor = { colColor = it },
-                                colCount = collagePhotos.size,
-                    colSubTab = colSubTab,
-                    onColSubTab = { colSubTab = it },
-                    colTexts = colTexts,
-                    onColTexts = { colTexts = it },
-                    colStickers = colStickers,
-                    colSel = colSel,
-                    onColSel = { colSel = it },
-                    textPresets = textPresets,
-                    stickerItems = stickerItems,
-                    collageSlots = colSlots,
-                    onCollageSlots = { colSlots = it },
-                    colSelSlot = colSelSlot,
-                    onColSelSlot = { colSelSlot = it },
-                    onAddSticker = { item ->
-                        val p2 = CollageEngine.stickerPng(item.ch, File(context.cacheDir, "stickers"))
-                        if (p2 != null) {
-                            val st = CollageSticker(path = p2)
-                            colStickers = colStickers + st
-                            colSel = st.id
-                        }
-                    },
-                                onPickCollage = onPickCollage,
-                                modifier = Modifier.weight(1f)
-                            )
+                            }) {
+                                Icon(Icons.Default.Settings, contentDescription = "设置")
+                            }
                             Spacer(Modifier.height(8.dp))
-                            Button(
-                                onClick = { doExport() },
-                                enabled = (if (mode == WorkMode.COLLAGE) collagePhotos.isNotEmpty() else selectedPhoto != null) && !busy,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth().height(44.dp)
-                            ) {
-                                Text("导出到相册", fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
-                } else {
-                    // ======== 手机竖屏布局：顶精简栏 + 上 55% 画布 + 下 45% 抽屉参数 + 底部模式切换 ========
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(MaterialTheme.colorScheme.surface)
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("拾光室", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = GleamAccent)
-                            Spacer(Modifier.width(8.dp))
-                            OutlinedButton(
-                                onClick = if (mode == WorkMode.COLLAGE) onPickCollage else onPickPhoto,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier.height(GleamTouch)
-                            ) {
-                                Text("选照片", fontSize = 12.sp)
-                            }
-                            Spacer(Modifier.weight(1f))
-                            IconButton(onClick = { darkTheme = !darkTheme }, modifier = Modifier.size(GleamTouch)) {
-                                Icon(
-                                    if (darkTheme) Icons.Default.LightMode else Icons.Default.DarkMode,
-                                    contentDescription = "主题"
-                                )
-                            }
-                            Button(
-                                onClick = { doExport() },
-                                enabled = (if (mode == WorkMode.COLLAGE) collagePhotos.isNotEmpty() else selectedPhoto != null) && !busy,
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier.height(GleamTouch)
-                            ) {
-                                Text("导出", fontSize = 12.sp)
-                            }
                         }
 
-                        ZoomableCanvas(
-                            bitmap = previewBmp,
-                            busy = busy,
-                            badge = if (mode == WorkMode.DEVELOP && isRaw14Bit) "RAW 14-bit" else null,
-                            rects = if (mode == WorkMode.COLLAGE) colLayouts.firstOrNull { it.id == colLayoutId }?.rects else null,
-                            selSlot = if (mode == WorkMode.COLLAGE) colSelSlot else null,
-                            onPickSlot = { colSelSlot = it },
-                            onSlotGesture = { i, dx, dy, z ->
-                                val n = colLayouts.firstOrNull { it.id == colLayoutId }?.slots ?: colSlots.size
-                                if (i < n) {
-                                    val cur = colSlots.getOrNull(i) ?: CollageSlot()
-                                    val nl = MutableList(n) { j -> colSlots.getOrNull(j) ?: CollageSlot() }
-                                    nl[i] = cur.copy(
-                                        panX = (cur.panX + dx).coerceIn(-1f, 1f),
-                                        panY = (cur.panY + dy).coerceIn(-1f, 1f),
-                                        zoom = (cur.zoom * z).coerceIn(1f, 4f)
-                                    )
-                                    colSlots = nl
-                                    colSelSlot = i
+                        SharedCanvas(modifier = Modifier.weight(1f).fillMaxHeight())
+
+                        AnimatedVisibility(
+                            visible = !immersive,
+                            enter = slideInHorizontally(spring(0.85f, Spring.StiffnessMediumLow)) { it } + fadeIn(tween(180)),
+                            exit = slideOutHorizontally(tween(180)) { it } + fadeOut(tween(140))
+                        ) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier.width(320.dp).fillMaxHeight()
+                            ) {
+                                Column(modifier = Modifier.fillMaxSize()) {
+                                    SharedControlPanel(modifier = Modifier.weight(1f).fillMaxWidth())
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    Box(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                                        Button(
+                                            onClick = { doExport() },
+                                            enabled = canExport && !isExporting && !isLoading,
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.fillMaxWidth().height(GleamTouch)
+                                        ) {
+                                            Text("导出 ${settings.exportFormat.label}", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
                                 }
-                            },
-                            onPickPhoto = if (mode == WorkMode.COLLAGE) onPickCollage else onPickPhoto,
-                            modifier = Modifier.weight(0.54f).fillMaxWidth()
-                        )
-
-                        Column(
-                            modifier = Modifier
-                                .weight(0.46f)
-                                .fillMaxWidth()
-                                .background(MaterialTheme.colorScheme.surface)
-                                .padding(horizontal = 12.dp, vertical = 8.dp)
-                        ) {
-                            ControlPanelBody(
-                                mode = mode,
-                                dark = darkTheme,
-                                templates = templates,
-                                curTplId = curTplId,
-                                onSelectTpl = { t ->
-                                    curTplId = t.id
-                                    frameBar = t.bar
-                                    frameRatio = t.ratio
-                                    frameRadius = t.radius
-                                    frameColor = t.color
-                                },
-                                frameBar = frameBar, onBarChange = { frameBar = it },
-                                frameRatio = frameRatio, onRatioChange = { frameRatio = it },
-                                frameRadius = frameRadius, onRadiusChange = { frameRadius = it },
-                                frameColor = frameColor, onColorChange = { frameColor = it },
-                                hist = hist,
-                                presets = presets,
-                                recipe = recipe,
-                                onRecipeChange = { recipe = it },
-                                devSubTab = devSubTab,
-                                onDevSubTab = { devSubTab = it },
-                                collageLayouts = colLayouts,
-                                colLayoutId = colLayoutId,
-                                onSelectLayout = { id ->
-                                    colLayoutId = id
-                                    colSlots = emptyList()
-                                },
-                                colAspect = colAspect, onAspect = { colAspect = it },
-                                colPad = colPad, onColPad = { colPad = it },
-                                colGutter = colGutter, onColGutter = { colGutter = it },
-                                colRadius = colRadius, onColRadius = { colRadius = it },
-                                colColor = colColor, onColColor = { colColor = it },
-                                colCount = collagePhotos.size,
-                    colSubTab = colSubTab,
-                    onColSubTab = { colSubTab = it },
-                    colTexts = colTexts,
-                    onColTexts = { colTexts = it },
-                    colStickers = colStickers,
-                    colSel = colSel,
-                    onColSel = { colSel = it },
-                    textPresets = textPresets,
-                    stickerItems = stickerItems,
-                    collageSlots = colSlots,
-                    onCollageSlots = { colSlots = it },
-                    colSelSlot = colSelSlot,
-                    onColSelSlot = { colSelSlot = it },
-                    onAddSticker = { item ->
-                        val p2 = CollageEngine.stickerPng(item.ch, File(context.cacheDir, "stickers"))
-                        if (p2 != null) {
-                            val st = CollageSticker(path = p2)
-                            colStickers = colStickers + st
-                            colSel = st.id
-                        }
-                    },
-                                onPickCollage = onPickCollage,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-
-                        NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
-                            WorkMode.entries.forEach { m ->
-                                NavigationBarItem(
-                                    selected = mode == m,
-                                    onClick = { mode = m },
-                                    icon = {
-                                        Icon(
-                                            when (m) {
-                                                WorkMode.FRAME -> Icons.Default.CropOriginal
-                                                WorkMode.DEVELOP -> Icons.Default.Tune
-                                                WorkMode.COLLAGE -> Icons.Default.GridView
-                                            },
-                                            contentDescription = m.label
-                                        )
-                                    },
-                                    label = { Text(m.label, fontSize = 11.sp) }
-                                )
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ZoomableCanvas(
-    bitmap: Bitmap?,
-    busy: Boolean,
-    badge: String?,
-    onPickPhoto: () -> Unit,
-    modifier: Modifier = Modifier,
-    rects: List<List<Float>>? = null,
-    selSlot: Int? = null,
-    onPickSlot: (Int) -> Unit = {},
-    onSlotGesture: (Int, Float, Float, Float) -> Unit = { _, _, _, _ -> }
-) {
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
-
-    Box(
-        modifier = modifier
-            .background(MaterialTheme.colorScheme.background)
-            .pointerInput(Unit) {
-                detectTransformGestures { centroid, pan, zoom, _ ->
-                    val r = rects
-                    val b = bitmap
-                    // 未放大时：手势落在格子内 → 只改该格的构图（拖动平移 / 双指缩放），画布本身不动
-                    if (scale <= 1.01f && r != null && b != null) {
-                        val padPx = 12.dp.toPx()
-                        val availW = size.width - padPx * 2f
-                        val availH = size.height - padPx * 2f
-                        if (availW > 1f && availH > 1f) {
-                            val k = minOf(availW / b.width, availH / b.height)
-                            val dw = b.width * k
-                            val dh = b.height * k
-                            val ox = (size.width - dw) / 2f
-                            val oy = (size.height - dh) / 2f
-                            val nx = (centroid.x - ox) / dw
-                            val ny = (centroid.y - oy) / dh
-                            var hit = -1
-                            r.forEachIndexed { i, rc ->
-                                if (hit < 0 && rc.size >= 4 && nx >= rc[0] && nx <= rc[0] + rc[2] &&
-                                    ny >= rc[1] && ny <= rc[1] + rc[3]
-                                ) hit = i
-                            }
-                            if (hit >= 0) {
-                                val cw = (r[hit][2] * dw).coerceAtLeast(1f)
-                                val chh = (r[hit][3] * dh).coerceAtLeast(1f)
-                                onSlotGesture(hit, pan.x / cw * 2f, pan.y / chh * 2f, zoom)
-                                return@detectTransformGestures
-                            }
-                        }
-                    }
-                    scale = (scale * zoom).coerceIn(1f, 5f)
-                    offset = if (scale > 1.01f) offset + pan else Offset.Zero
-                }
-            }
-            .pointerInput(rects, bitmap) {
-                detectTapGestures { pos ->
-                    val r = rects ?: return@detectTapGestures
-                    val b = bitmap ?: return@detectTapGestures
-                    if (scale > 1.01f) return@detectTapGestures // 放大态先缩回 1x 再点选
-                    val padPx = 12.dp.toPx()
-                    val availW = size.width - padPx * 2f
-                    val availH = size.height - padPx * 2f
-                    if (availW <= 1f || availH <= 1f) return@detectTapGestures
-                    val k = minOf(availW / b.width, availH / b.height)
-                    val dw = b.width * k
-                    val dh = b.height * k
-                    val ox = (size.width - dw) / 2f
-                    val oy = (size.height - dh) / 2f
-                    val nx = (pos.x - ox) / dw
-                    val ny = (pos.y - oy) / dh
-                    r.forEachIndexed { i, rc ->
-                        if (rc.size >= 4 && nx >= rc[0] && nx <= rc[0] + rc[2] &&
-                            ny >= rc[1] && ny <= rc[1] + rc[3]
-                        ) {
-                            onPickSlot(i)
-                            return@detectTapGestures
-                        }
-                    }
-                }
-            },
-        contentAlignment = Alignment.Center
-    ) {
-        if (bitmap != null) {
-            Image(
-                bitmap = bitmap.asImageBitmap(),
-                contentDescription = "预览",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(12.dp)
-                    .graphicsLayer(
-                        scaleX = scale,
-                        scaleY = scale,
-                        translationX = offset.x,
-                        translationY = offset.y
-                    )
-            )
-        } else {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(MaterialTheme.colorScheme.surface)
-                    .clickable { onPickPhoto() }
-                    .padding(horizontal = 24.dp, vertical = 20.dp)
-            ) {
-                Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, tint = GleamAccent, modifier = Modifier.size(32.dp))
-                Spacer(Modifier.height(8.dp))
-                Text("点击从相册选择照片 / RAW", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-
-        if (badge != null) {
-            Text(
-                badge,
-                fontSize = 10.sp,
-                color = Color.White,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(10.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color(0xBB111113))
-                    .padding(horizontal = 8.dp, vertical = 3.dp)
-            )
-        }
-        if (rects != null && selSlot != null && bitmap != null) {
-            Canvas(
-                modifier = Modifier
-                    .matchParentSize()
-                    .graphicsLayer(
-                        scaleX = scale,
-                        scaleY = scale,
-                        translationX = offset.x,
-                        translationY = offset.y
-                    )
-            ) {
-                val rc = rects.getOrNull(selSlot)
-                if (rc != null && rc.size >= 4) {
-                    val padPx = 12.dp.toPx()
-                    val availW = size.width - padPx * 2f
-                    val availH = size.height - padPx * 2f
-                    if (availW > 1f && availH > 1f) {
-                        val k = minOf(availW / bitmap.width, availH / bitmap.height)
-                        val dw = bitmap.width * k
-                        val dh = bitmap.height * k
-                        val ox = (size.width - dw) / 2f
-                        val oy = (size.height - dh) / 2f
-                        drawRect(
-                            color = GleamAccent,
-                            topLeft = Offset(ox + rc[0] * dw, oy + rc[1] * dh),
-                            size = Size(rc[2] * dw, rc[3] * dh),
-                            style = Stroke(width = 2.dp.toPx())
-                        )
-                    }
-                }
-            }
-        }
-        if (busy) {
-            CircularProgressIndicator(
-                color = GleamAccent,
-                strokeWidth = 2.5.dp,
-                modifier = Modifier.align(Alignment.TopStart).padding(12.dp).size(22.dp)
-            )
-        }
-    }
-}
-
-@Composable
-private fun ControlPanelBody(
-    mode: WorkMode,
-    dark: Boolean,
-    templates: List<FrameTemplate>,
-    curTplId: String,
-    onSelectTpl: (FrameTemplate) -> Unit,
-    frameBar: Float, onBarChange: (Float) -> Unit,
-    frameRatio: Float, onRatioChange: (Float) -> Unit,
-    frameRadius: Float, onRadiusChange: (Float) -> Unit,
-    frameColor: Triple<Int, Int, Int>, onColorChange: (Triple<Int, Int, Int>) -> Unit,
-    hist: Histogram256,
-    presets: List<DevelopPreset>,
-    recipe: EditRecipe,
-    onRecipeChange: (EditRecipe) -> Unit,
-    devSubTab: Int,
-    onDevSubTab: (Int) -> Unit,
-    collageLayouts: List<CollageLayout> = emptyList(),
-    colLayoutId: String = "c4-grid",
-    onSelectLayout: (String) -> Unit = {},
-    colAspect: String = "square1x1",
-    onAspect: (String) -> Unit = {},
-    colPad: Float = 2.4f, onColPad: (Float) -> Unit = {},
-    colGutter: Float = 1.6f, onColGutter: (Float) -> Unit = {},
-    colRadius: Float = 2.0f, onColRadius: (Float) -> Unit = {},
-    colColor: Triple<Int, Int, Int> = Triple(255, 255, 255),
-    onColColor: (Triple<Int, Int, Int>) -> Unit = {},
-    colCount: Int = 0,
-    colSubTab: Int = 0,
-    onColSubTab: (Int) -> Unit = {},
-    colTexts: List<CollageText> = emptyList(),
-    onColTexts: (List<CollageText>) -> Unit = {},
-    colStickers: List<CollageSticker> = emptyList(),
-    colSel: Long? = null,
-    onColSel: (Long?) -> Unit = {},
-    textPresets: List<TextPreset> = emptyList(),
-    stickerItems: List<StickerItem> = emptyList(),
-    onAddSticker: (StickerItem) -> Unit = {},
-    collageSlots: List<CollageSlot> = emptyList(),
-    onCollageSlots: (List<CollageSlot>) -> Unit = {},
-    colSelSlot: Int? = null,
-    onColSelSlot: (Int?) -> Unit = {},
-    onPickCollage: () -> Unit = {},
-    modifier: Modifier = Modifier
-) {
-    val panelScroll = remember(mode) { ScrollState(0) }
-    Column(modifier = modifier.verticalScroll(panelScroll)) {
-        when (mode) {
-            WorkMode.FRAME -> {
-                Text("版式模板", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(6.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(templates) { tpl ->
-                        val sel = tpl.id == curTplId
-                        FilterChip(
-                            selected = sel,
-                            onClick = { onSelectTpl(tpl) },
-                            label = { Text(tpl.name, fontSize = 11.sp) },
-                            modifier = Modifier.minimumInteractiveComponentSize()
-                        )
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                ParamSlider("底栏", frameBar, 0f..40f, "%.1f%%", onBarChange)
-                ParamSlider("留白", frameRatio, 0f..12f, "%.1f%%", onRatioChange)
-                ParamSlider("圆角", frameRadius, 0f..12f, "%.1f%%", onRadiusChange)
-                Spacer(Modifier.height(8.dp))
-                Text("底色", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    listOf(
-                        Triple(255, 255, 255),
-                        Triple(247, 244, 238),
-                        Triple(232, 232, 232),
-                        Triple(20, 20, 20)
-                    ).forEach { c ->
-                        val sel = c == frameColor
-                        Box(
-                            modifier = Modifier
-                                .size(GleamTouch)
-                                .clip(CircleShape)
-                                .clickable { onColorChange(c) },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(c.first, c.second, c.third))
-                                    .border(
-                                        if (sel) 2.5.dp else 1.dp,
-                                        if (sel) GleamAccent else MaterialTheme.colorScheme.outline,
-                                        CircleShape
-                                    )
-                            )
-                        }
-                    }
-                }
-            }
-            WorkMode.DEVELOP -> {
-                HistogramView(hist = hist, dark = dark)
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = devSubTab == 0,
-                        onClick = { onDevSubTab(0) },
-                        label = { Text("调色与预设", fontSize = 11.sp) },
-                        modifier = Modifier.minimumInteractiveComponentSize()
-                    )
-                    FilterChip(
-                        selected = devSubTab == 1,
-                        onClick = { onDevSubTab(1) },
-                        label = { Text("降噪与质感", fontSize = 11.sp) },
-                        modifier = Modifier.minimumInteractiveComponentSize()
-                    )
-                }
-                Spacer(Modifier.height(6.dp))
-                if (devSubTab == 0) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(presets) { p ->
-                            AssistChip(
-                                onClick = { onRecipeChange(p.recipe) },
-                                label = { Text(p.name, fontSize = 11.sp) },
-                                modifier = Modifier.minimumInteractiveComponentSize()
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    ParamSlider("曝光", recipe.exposure, -3f..3f, "%+.2fEV") { onRecipeChange(recipe.copy(exposure = it)) }
-                    ParamSlider("对比度", recipe.contrast, -100f..100f, "%.0f") { onRecipeChange(recipe.copy(contrast = it)) }
-                    ParamSlider("高光", recipe.highlights, -100f..100f, "%.0f") { onRecipeChange(recipe.copy(highlights = it)) }
-                    ParamSlider("阴影", recipe.shadows, -100f..100f, "%.0f") { onRecipeChange(recipe.copy(shadows = it)) }
-                    ParamSlider("色温", recipe.temp, -100f..100f, "%.0f") { onRecipeChange(recipe.copy(temp = it)) }
-                    ParamSlider("色调", recipe.tint, -100f..100f, "%.0f") { onRecipeChange(recipe.copy(tint = it)) }
-                    ParamSlider("自然饱和", recipe.vibrance, -100f..100f, "%.0f") { onRecipeChange(recipe.copy(vibrance = it)) }
-                    ParamSlider("饱和度", recipe.saturation, -100f..100f, "%.0f") { onRecipeChange(recipe.copy(saturation = it)) }
                 } else {
-                    ParamSlider("色彩降噪", recipe.denoiseColor, 0f..100f, "%.0f") { onRecipeChange(recipe.copy(denoiseColor = it)) }
-                    ParamSlider("亮度降噪", recipe.denoiseLuma, 0f..100f, "%.0f") { onRecipeChange(recipe.copy(denoiseLuma = it)) }
-                    ParamSlider("清晰度", recipe.clarity, -100f..100f, "%.0f") { onRecipeChange(recipe.copy(clarity = it)) }
-                    ParamSlider("锐化", recipe.sharpen, 0f..100f, "%.0f") { onRecipeChange(recipe.copy(sharpen = it)) }
-                    ParamSlider("暗角", recipe.vignette, -100f..100f, "%.0f") { onRecipeChange(recipe.copy(vignette = it)) }
-                    ParamSlider("颗粒", recipe.grain, 0f..100f, "%.0f") { onRecipeChange(recipe.copy(grain = it)) }
-                    ParamSlider("褪色", recipe.fade, 0f..100f, "%.0f") { onRecipeChange(recipe.copy(fade = it)) }
-                }
-            }
-            WorkMode.COLLAGE -> {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("版式", "文字", "贴纸").forEachIndexed { i, label ->
-                        FilterChip(
-                            selected = colSubTab == i,
-                            onClick = { onColSubTab(i) },
-                            label = { Text(label, fontSize = 11.sp) },
-                            modifier = Modifier.minimumInteractiveComponentSize()
-                        )
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                if (colSubTab == 0) {
-                Text("版式", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(6.dp))
-                collageLayouts.chunked(4).forEach { rowItems ->
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.padding(vertical = 2.dp)
-                    ) {
-                        rowItems.forEach { l ->
-                            val sel = l.id == colLayoutId
-                            val fg = if (sel) GleamAccent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
+                    // 手机端：瘦身顶栏 + 自适应画布 + 1:1 跟手物理弹簧参数抽屉 + 动效底栏
+                    Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+                        AnimatedVisibility(
+                            visible = !immersive,
+                            enter = slideInVertically(spring(0.85f, Spring.StiffnessMediumLow)) { -it } + fadeIn(tween(180)),
+                            exit = slideOutVertically(tween(180)) { -it } + fadeOut(tween(140))
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
-                                    .width(64.dp)
-                                    .height(60.dp)
-                                    .clip(RoundedCornerShape(GleamRadius))
-                                    .background(
-                                        if (sel) GleamAccent.copy(alpha = 0.14f)
-                                        else MaterialTheme.colorScheme.surfaceVariant
-                                    )
-                                    .clickable { onSelectLayout(l.id) }
-                                    .padding(6.dp)
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .background(MaterialTheme.colorScheme.surface)
+                                    .padding(horizontal = 10.dp)
                             ) {
-                                Canvas(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                                    val pad = 1.2f
-                                    val rects = if (l.rects.isEmpty()) {
-                                        val cols = if (l.slots <= 4) 2 else 3
-                                        val rows = ((l.slots + cols - 1) / cols)
-                                        List(l.slots) { i ->
-                                            listOf(
-                                                (i % cols).toFloat() / cols,
-                                                (i / cols).toFloat() / rows,
-                                                1f / cols,
-                                                1f / rows
+                                Text(
+                                    "拾光室",
+                                    fontSize = 15.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = GleamAccent,
+                                    modifier = Modifier.padding(start = 4.dp)
+                                )
+                                Spacer(Modifier.weight(1f))
+                                IconButton(
+                                    onClick = { doUndo() },
+                                    enabled = undoStack.isNotEmpty(),
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "撤销", modifier = Modifier.size(20.dp))
+                                }
+                                IconButton(
+                                    onClick = { doRedo() },
+                                    enabled = redoStack.isNotEmpty(),
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "重做", modifier = Modifier.size(20.dp))
+                                }
+                                IconButton(
+                                    onClick = { if (mode == WorkMode.COLLAGE) onPickCollage() else onPickPhoto() },
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(Icons.Default.AddPhotoAlternate, contentDescription = "换图", modifier = Modifier.size(20.dp))
+                                }
+                                IconButton(
+                                    onClick = {
+                                        scope.launch {
+                                            cacheBytes = withContext(Dispatchers.IO) { MediaBridge.cacheSizeBytes(context) }
+                                            showSettings = true
+                                        }
+                                    },
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(Icons.Default.Settings, contentDescription = "设置", modifier = Modifier.size(20.dp))
+                                }
+                                Spacer(Modifier.width(4.dp))
+                                Button(
+                                    onClick = { doExport() },
+                                    enabled = canExport && !isExporting && !isLoading,
+                                    shape = RoundedCornerShape(18.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = GleamAccent),
+                                    modifier = Modifier.height(34.dp)
+                                ) {
+                                    Text("导出", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                                }
+                            }
+                        }
+
+                        val density = LocalDensity.current
+                        val haptic = LocalHapticFeedback.current
+
+                        BoxWithConstraints(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                            val availH = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+                            val collapsedH = with(density) { 64.dp.toPx() }.coerceAtMost(availH * 0.35f)
+                            val midH = (availH * 0.46f).coerceIn(collapsedH + 80f, availH * 0.60f)
+                            val expandedH = (availH * 0.68f).coerceIn(midH + 60f, availH * 0.80f)
+                            val overDragMax = with(density) { 28.dp.toPx() }
+
+                            val drawerHeightAnim = remember { Animatable(0f) }
+                            var drawerDragging by remember { mutableStateOf(false) }
+                            var drawerInited by remember { mutableStateOf(false) }
+
+                            fun anchorFor(level: Int): Float = when (level) {
+                                0 -> collapsedH
+                                2 -> expandedH
+                                else -> midH
+                            }
+
+                            LaunchedEffect(drawerLevel, availH) {
+                                val target = anchorFor(drawerLevel)
+                                if (!drawerInited) {
+                                    drawerHeightAnim.snapTo(target)
+                                    drawerInited = true
+                                } else if (!drawerDragging) {
+                                    drawerHeightAnim.animateTo(
+                                        targetValue = target,
+                                        animationSpec = spring(
+                                            dampingRatio = 0.82f,
+                                            stiffness = Spring.StiffnessMediumLow
+                                        )
+                                    )
+                                }
+                            }
+
+                            val drawerDragMod = Modifier.pointerInput(collapsedH, midH, expandedH) {
+                                val velocityTracker = VelocityTracker()
+                                var totalDragY = 0f
+                                detectVerticalDragGestures(
+                                    onDragStart = {
+                                        drawerDragging = true
+                                        totalDragY = 0f
+                                        velocityTracker.resetTracking()
+                                    },
+                                    onDragCancel = {
+                                        drawerDragging = false
+                                        val target = anchorFor(drawerLevel)
+                                        scope.launch {
+                                            drawerHeightAnim.animateTo(
+                                                targetValue = target,
+                                                animationSpec = spring(0.82f, Spring.StiffnessMediumLow)
                                             )
                                         }
-                                    } else l.rects
-                                    rects.forEach { r ->
-                                        if (r.size >= 4) {
-                                            drawRect(
-                                                color = fg,
-                                                topLeft = Offset(r[0] * size.width + pad, r[1] * size.height + pad),
-                                                size = Size(
-                                                    (r[2] * size.width - pad * 2).coerceAtLeast(1f),
-                                                    (r[3] * size.height - pad * 2).coerceAtLeast(1f)
+                                    },
+                                    onDragEnd = {
+                                        drawerDragging = false
+                                        val vy = velocityTracker.calculateVelocity().y
+                                        val cur = drawerHeightAnim.value
+                                        val anchors = listOf(collapsedH, midH, expandedH)
+                                        val nextLevel = when {
+                                            vy < -720f -> {
+                                                // 快速上滑：顺势升档
+                                                val base = if (cur > midH + 30f) 2 else if (cur > collapsedH + 30f) 1 else 0
+                                                (base + 1).coerceAtMost(2)
+                                            }
+                                            vy > 720f -> {
+                                                // 快速下滑：顺势降档（可直达最底）
+                                                val base = if (cur < midH - 30f) 0 else if (cur < expandedH - 30f) 1 else 2
+                                                (base - 1).coerceAtLeast(0)
+                                            }
+                                            else -> {
+                                                // 结合松手瞬时速度惯性预测停靠档位
+                                                val projected = cur - vy * 0.14f
+                                                anchors.indices.minByOrNull { idx -> abs(anchors[idx] - projected) } ?: 1
+                                            }
+                                        }
+                                        if (nextLevel != drawerLevel) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                        drawerLevel = nextLevel
+                                        scope.launch {
+                                            drawerHeightAnim.animateTo(
+                                                targetValue = anchors[nextLevel],
+                                                animationSpec = spring(
+                                                    dampingRatio = 0.82f,
+                                                    stiffness = Spring.StiffnessMediumLow
+                                                ),
+                                                initialVelocity = (-vy).coerceIn(-3800f, 3800f)
+                                            )
+                                        }
+                                    }
+                                ) { change, dragAmount ->
+                                    change.consume()
+                                    totalDragY += dragAmount
+                                    velocityTracker.addPosition(change.uptimeMillis, Offset(0f, totalDragY))
+                                    val cur = drawerHeightAnim.value
+                                    val raw = cur - dragAmount
+                                    // 越过上下边界时施加橡皮筋阻尼，手指跟手不卡死
+                                    val damped = when {
+                                        raw < collapsedH -> collapsedH - ((collapsedH - raw) * 0.22f).coerceAtMost(overDragMax)
+                                        raw > expandedH -> expandedH + ((raw - expandedH) * 0.22f).coerceAtMost(overDragMax)
+                                        else -> raw
+                                    }
+                                    scope.launch { drawerHeightAnim.snapTo(damped) }
+                                }
+                            }
+
+                            val pillWidth by animateDpAsState(
+                                targetValue = if (drawerDragging) 48.dp else 36.dp,
+                                animationSpec = spring(0.65f, Spring.StiffnessMedium),
+                                label = "handlePillWidth"
+                            )
+                            val pillColor by animateColorAsState(
+                                targetValue = if (drawerDragging) GleamAccent else MaterialTheme.colorScheme.outline,
+                                animationSpec = tween(150),
+                                label = "handlePillColor"
+                            )
+
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                SharedCanvas(modifier = Modifier.fillMaxWidth().weight(1f))
+
+                                AnimatedVisibility(
+                                    visible = !immersive,
+                                    enter = expandVertically(spring(0.85f, Spring.StiffnessMediumLow)) + fadeIn(tween(180)),
+                                    exit = shrinkVertically(tween(200)) + fadeOut(tween(140))
+                                ) {
+                                    val curDrawerDp = with(density) {
+                                        (if (drawerInited) drawerHeightAnim.value else midH)
+                                            .coerceAtLeast(collapsedH - overDragMax)
+                                            .toDp()
+                                    }
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surface,
+                                        shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+                                        tonalElevation = 2.dp,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(curDrawerDp)
+                                    ) {
+                                        Column(modifier = Modifier.fillMaxSize()) {
+                                            // 跟手拖动手柄（点击循环切换，上下拖动手柄或下方子标签栏均可 1:1 跟手滑动）
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(24.dp)
+                                                    .clickable {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        drawerLevel = when (drawerLevel) {
+                                                            0 -> 1
+                                                            1 -> 2
+                                                            else -> 0
+                                                        }
+                                                    }
+                                                    .then(drawerDragMod)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .width(pillWidth)
+                                                        .height(4.dp)
+                                                        .clip(RoundedCornerShape(2.dp))
+                                                        .background(pillColor)
                                                 )
+                                            }
+                                            SharedControlPanel(
+                                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                                                headerDragModifier = drawerDragMod
                                             )
                                         }
                                     }
                                 }
-                                Text(
-                                    l.name.take(4),
-                                    fontSize = 8.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1
-                                )
                             }
                         }
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                Text("画幅", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(4.dp))
-                val aspects = listOf(
-                    "square1x1" to "1:1",
-                    "portrait3x4" to "3:4",
-                    "portrait4x5" to "4:5",
-                    "story9x16" to "9:16",
-                    "landscape16x9" to "16:9",
-                    "longVertical" to "竖长",
-                    "longHorizontal" to "横长"
-                )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(aspects) { (k, label) ->
-                        FilterChip(
-                            selected = colAspect == k,
-                            onClick = { onAspect(k) },
-                            label = { Text(label, fontSize = 11.sp) },
-                            modifier = Modifier.minimumInteractiveComponentSize()
-                        )
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-                ParamSlider("外边距", colPad, 0f..12f, "%.1f%%", onColPad)
-                ParamSlider("格间距", colGutter, 0f..8f, "%.1f%%", onColGutter)
-                ParamSlider("圆角", colRadius, 0f..12f, "%.1f%%", onColRadius)
-                Spacer(Modifier.height(8.dp))
-                Text("底色", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    listOf(
-                        Triple(255, 255, 255),
-                        Triple(247, 244, 238),
-                        Triple(232, 232, 232),
-                        Triple(20, 20, 20)
-                    ).forEach { c ->
-                        val sel = c == colColor
-                        Box(
-                            modifier = Modifier
-                                .size(GleamTouch)
-                                .clip(CircleShape)
-                                .clickable { onColColor(c) },
-                            contentAlignment = Alignment.Center
+
+                        // 紧凑 54dp 底部工作台切换栏（含弹性图标缩放与流光胶囊指示）
+                        AnimatedVisibility(
+                            visible = !immersive,
+                            enter = slideInVertically(spring(0.85f, Spring.StiffnessMediumLow)) { it } + fadeIn(tween(180)),
+                            exit = slideOutVertically(tween(180)) { it } + fadeOut(tween(140))
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(c.first, c.second, c.third))
-                                    .border(
-                                        if (sel) 2.5.dp else 1.dp,
-                                        if (sel) GleamAccent else MaterialTheme.colorScheme.outline,
-                                        CircleShape
-                                    )
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                Button(
-                    onClick = onPickCollage,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().height(GleamTouch)
-                ) {
-                    Text("选择照片（已选 $colCount 张）", fontSize = 12.sp)
-                }
-                Spacer(Modifier.height(8.dp))
-                if (colSelSlot != null && collageSlots.size > colSelSlot) {
-                    val si = colSelSlot
-                    val st = collageSlots[si]
-                    fun updSlot(f: (CollageSlot) -> CollageSlot) {
-                        onCollageSlots(collageSlots.mapIndexed { i, x -> if (i == si) f(x) else x })
-                    }
-                    Spacer(Modifier.height(6.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "格子 ${si + 1}",
-                        fontSize = 11.sp,
-                        color = GleamAccent,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Button(
-                                onClick = { updSlot { it.copy(rot = (it.rot + 1) % 4) } },
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp)
-                            ) { Text("转 90°", fontSize = 10.sp) }
-                            OutlinedButton(
-                                onClick = { updSlot { CollageSlot() }; onColSelSlot(null) },
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp)
-                            ) { Text("清空", fontSize = 10.sp) }
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(MaterialTheme.colorScheme.surface)
+                                        .navigationBarsPadding()
+                                        .height(54.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    WorkMode.entries.forEach { m ->
+                                        val sel = mode == m
+                                        val tint by animateColorAsState(
+                                            targetValue = if (sel) GleamAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            animationSpec = tween(200),
+                                            label = "navTint"
+                                        )
+                                        val iconScale by animateFloatAsState(
+                                            targetValue = if (sel) 1.12f else 1f,
+                                            animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium),
+                                            label = "navScale"
+                                        )
+                                        val indWidth by animateDpAsState(
+                                            targetValue = if (sel) 46.dp else 0.dp,
+                                            animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+                                            label = "navInd"
+                                        )
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight()
+                                                .clickable {
+                                                    if (mode != m) {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    }
+                                                    mode = m
+                                                    immersive = false
+                                                }
+                                        ) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier
+                                                    .width(indWidth.coerceAtLeast(28.dp))
+                                                    .height(26.dp)
+                                                    .clip(RoundedCornerShape(13.dp))
+                                                    .background(
+                                                        if (sel) GleamAccent.copy(alpha = 0.14f) else Color.Transparent
+                                                    )
+                                            ) {
+                                                Icon(
+                                                    m.icon,
+                                                    contentDescription = m.label,
+                                                    tint = tint,
+                                                    modifier = Modifier
+                                                        .size(20.dp)
+                                                        .graphicsLayer { scaleX = iconScale; scaleY = iconScale }
+                                                )
+                                            }
+                                            Spacer(Modifier.height(1.dp))
+                                            Text(
+                                                m.label,
+                                                fontSize = 10.5.sp,
+                                                fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
+                                                color = tint
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
-                    ParamSlider("横向", st.panX, -1f..1f, "%.2f") { v ->
-                        updSlot { it.copy(panX = v) }
-                        }
-                    ParamSlider("纵向", st.panY, -1f..1f, "%.2f") { v ->
-                        updSlot { it.copy(panY = v) }
-                        }
-                    ParamSlider("缩放", st.zoom, 1f..4f, "%.2f") { v ->
-                        updSlot { it.copy(zoom = v) }
-                        }
-                    Text(
-                        "提示：轻点画布选中格子；双指捏合缩放预览，放大状态请先回到 1x 再点选",
-                        fontSize = 9.5.sp,
-                        color = MaterialTheme.colorScheme.outline
-                    )
-                    } else {
-                    Text(
-                        "轻点画布上的格子可单独调横向 / 纵向 / 缩放 / 旋转",
-                        fontSize = 9.5.sp,
-                        color = MaterialTheme.colorScheme.outline
-                )
-                }
-                } else if (colSubTab == 1) {
-                    CollageTextPanel(
-                        texts = colTexts,
-                        onTexts = onColTexts,
-                        sel = colSel,
-                        onSel = onColSel,
-                        presets = textPresets
-                    )
-                } else {
-                    CollageStickerPanel(
-                        items = stickerItems,
-                        onAdd = onAddSticker,
-                        count = colStickers.size
-                    )
+                    }
                 }
             }
         }
-    }
-}
 
-@Composable
-private fun CollageTextPanel(
-    texts: List<CollageText>,
-    onTexts: (List<CollageText>) -> Unit,
-    sel: Long?,
-    onSel: (Long?) -> Unit,
-    presets: List<TextPreset>
-) {
-    val cur = texts.firstOrNull { it.id == sel }
-    fun upd(f: (CollageText) -> CollageText) {
-        val id = cur?.id ?: return
-        onTexts(texts.map { if (it.id == id) f(it) else it })
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        listOf("+ 地点标注", "+ 配文").forEachIndexed { i, label ->
-            Button(
-                onClick = {
-                    val base = presets.getOrNull(if (i == 0) 0 else 1)
-                    val t = CollageText(
-                        text = if (i == 0) "屯溪老街" else "在这里，遇见慢下来的时光",
-                        y = if (i == 0) 0.42f else 0.60f,
-                        fontSize = base?.fontSize ?: 0.056f,
-                        letterSpacing = base?.letterSpacing ?: 0.05f,
-                        lineHeight = base?.lineHeight ?: 1.32f,
-                        maxWidth = base?.maxWidth ?: 0.88f,
-                        color = base?.color ?: 0xFFFFFFFF.toInt(),
-                        styleJson = base?.styleJson ?: CollageText().styleJson
-                    )
-                    onTexts(texts + t)
-                    onSel(t.id)
+        // 全局「设置」Sheet
+        if (showSettings) {
+            SettingsSheet(
+                settings = settings,
+                cacheBytes = cacheBytes,
+                onUpdate = { next ->
+                    settings = next
+                    GleamPrefs.save(context, next)
                 },
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.weight(1f).height(GleamTouch)
-            ) {
-                Text(label, fontSize = 11.sp)
-            }
-        }
-    }
-    Spacer(Modifier.height(8.dp))
-    if (texts.isEmpty()) {
-        Text(
-            "还没有文字图层，点上面的按钮添加",
-            fontSize = 10.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
-    texts.forEach { t ->
-        val on = t.id == sel
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = GleamTouch)
-                .clip(RoundedCornerShape(GleamRadius))
-                .background(
-                    if (on) GleamAccent.copy(alpha = 0.12f)
-                    else MaterialTheme.colorScheme.surfaceVariant
-                )
-                .clickable { onSel(t.id) }
-                .padding(start = 10.dp)
-        ) {
-            Text(
-                t.text.ifBlank { "（空）" }.take(14),
-                fontSize = 11.sp,
-                maxLines = 1,
-                modifier = Modifier.weight(1f),
-                color = if (on) GleamAccent else MaterialTheme.colorScheme.onSurface
+                onClearCache = {
+                    scope.launch {
+                        val keep = buildSet {
+                            selectedPhoto?.absolutePath?.let { add(it) }
+                            collagePhotos.forEach { it?.absolutePath?.let { p -> add(p) } }
+                            runCatching {
+                                val pf = File(MediaBridge.projectsDir(context), "latest.gsc.json")
+                                if (pf.exists()) {
+                                    val arr = JSONObject(pf.readText()).optJSONArray("paths")
+                                    if (arr != null) {
+                                        for (i in 0 until arr.length()) {
+                                            arr.optString(i, "").takeIf { it.isNotBlank() }?.let { add(it) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        val freed = withContext(Dispatchers.IO) { MediaBridge.clearCache(context, keep) }
+                        cacheBytes = withContext(Dispatchers.IO) { MediaBridge.cacheSizeBytes(context) }
+                        showSettings = false
+                        snackbar.showSnackbar("已清理缓存 ${String.format("%.1f MB", freed / (1024.0 * 1024.0))}")
+                    }
+                },
+                onDismiss = { showSettings = false }
             )
-            IconButton(
-                onClick = {
-                    onTexts(texts.filter { it.id != t.id })
-                    if (on) onSel(null)
+        }
+
+        // 双击画布文字弹出的轻量快编 Sheet
+        val editTarget = quickEditTextId?.let { id -> colTexts.firstOrNull { it.id == id } }
+        if (editTarget != null) {
+            TextQuickEditSheet(
+                textLayer = editTarget,
+                onChange = { updated ->
+                    colTexts = colTexts.map { if (it.id == updated.id) updated else it }
                 },
-                modifier = Modifier.size(GleamTouch)
-            ) {
-                Icon(Icons.Default.Delete, contentDescription = "删除", tint = GleamAccent)
-            }
+                onDismiss = { quickEditTextId = null }
+            )
         }
-        Spacer(Modifier.height(4.dp))
-    }
-    if (cur != null) {
-        Spacer(Modifier.height(4.dp))
-        OutlinedTextField(
-            value = cur.text,
-            onValueChange = { v -> upd { it.copy(text = v) } },
-            label = { Text("文字内容", fontSize = 10.sp) },
-            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp),
-            modifier = Modifier.fillMaxWidth().imePadding(),
-            shape = RoundedCornerShape(GleamRadius),
-            maxLines = 4
-        )
-        Spacer(Modifier.height(8.dp))
-        Text("样式", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(4.dp))
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(presets) { pv ->
-                FilterChip(
-                    selected = cur.styleJson == pv.styleJson,
-                    onClick = {
-                        upd {
-                            it.copy(
-                                styleJson = pv.styleJson,
-                                fontSize = pv.fontSize,
-                                letterSpacing = pv.letterSpacing,
-                                lineHeight = pv.lineHeight,
-                                maxWidth = pv.maxWidth
-                            )
-                        }
-                    },
-                    label = { Text(pv.name, fontSize = 11.sp) },
-                    modifier = Modifier.minimumInteractiveComponentSize()
-                )
-            }
-        }
-        Spacer(Modifier.height(6.dp))
-        ParamSlider("字号", cur.fontSize * 1000f, 20f..140f, "%.0f") { v ->
-            upd { it.copy(fontSize = v / 1000f) }
-        }
-        ParamSlider("字距", cur.letterSpacing * 100f, 0f..30f, "%.0f") { v ->
-            upd { it.copy(letterSpacing = v / 100f) }
-        }
-        ParamSlider("行距", cur.lineHeight, 0.8f..2.5f, "%.2f") { v ->
-            upd { it.copy(lineHeight = v) }
-        }
-        ParamSlider("旋转", cur.rotationDeg, -180f..180f, "%.0f") { v ->
-            upd { it.copy(rotationDeg = v) }
-        }
-        Spacer(Modifier.height(6.dp))
-        Text("颜色", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(4.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            listOf(
-                0xFFFFFFFF.toInt(), 0xFF141414.toInt(), 0xFFEC5E00.toInt(),
-                0xFFFFD400.toInt(), 0xFFE53935.toInt(), 0xFF1E88E5.toInt()
-            ).forEach { c ->
-                Box(
-                    modifier = Modifier.size(GleamTouch).clip(CircleShape).clickable {
-                        upd { it.copy(color = c) }
-                    },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(26.dp)
-                            .clip(CircleShape)
-                            .background(Color(c))
-                            .border(
-                                if (c == cur.color) 2.5.dp else 1.dp,
-                                if (c == cur.color) GleamAccent else MaterialTheme.colorScheme.outline,
-                                CircleShape
-                            )
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CollageStickerPanel(
-    items: List<StickerItem>,
-    onAdd: (StickerItem) -> Unit,
-    count: Int
-) {
-    Text(
-        "内置贴纸 ${items.size} 个 · 已贴 $count",
-        fontSize = 11.sp,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
-    Spacer(Modifier.height(6.dp))
-    items.chunked(7).take(12).forEach { row ->
-        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            row.forEach { st ->
-                Box(
-                    modifier = Modifier
-                        .size(GleamTouch)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .clickable { onAdd(st) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(st.ch, fontSize = 20.sp)
-                }
-            }
-        }
-        Spacer(Modifier.height(2.dp))
-    }
-    Spacer(Modifier.height(8.dp))
-    Text(
-        "点一下贴到画布中央；拖动、缩放与删除将在画布手势阶段接入",
-        fontSize = 9.5.sp,
-        color = MaterialTheme.colorScheme.outline
-    )
-}
-
-@Composable
-private fun ParamSlider(
-    label: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    fmt: String,
-    onValueChange: (Float) -> Unit
-) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-        Text(
-            label,
-            fontSize = 11.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(56.dp)
-        )
-        GleamSlider(
-            value = value,
-            range = range,
-            onChange = onValueChange,
-            modifier = Modifier.weight(1f)
-        )
-        Text(
-            String.format(fmt, value),
-            fontSize = 10.sp,
-            color = if (SliderBus.interacting) GleamAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(48.dp)
-        )
     }
 }

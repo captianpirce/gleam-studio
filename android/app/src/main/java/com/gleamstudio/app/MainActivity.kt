@@ -19,7 +19,9 @@ import java.io.File
 
 class MainActivity : ComponentActivity() {
     private val selectedPhoto = mutableStateOf<File?>(null)
-    private val collagePhotos = mutableStateOf<List<File>>(emptyList())
+    /** 拼图各格子的照片列表（支持 null 表示空格，点哪格填哪格） */
+    private val collagePhotos = mutableStateOf<List<File?>>(emptyList())
+    private var pendingSlotIndex: Int? = null
 
     private val pickMedia = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
@@ -30,14 +32,57 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** 拼图工作台最多一次选 9 张 */
+    /** 打开相机 RAW / 文件选择器（绕过系统 Photo Picker 看不到 ARW/CR3/NEF/DNG 的限制） */
+    private val pickRawDocument = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            lifecycleScope.launch {
+                val f = withContext(Dispatchers.IO) { MediaBridge.copyUriToCache(this@MainActivity, uri) }
+                if (f != null) selectedPhoto.value = f
+            }
+        }
+    }
+
+    /** 拼图单格选图 / 替换 */
+    private val pickSingleSlot = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        val slot = pendingSlotIndex
+        pendingSlotIndex = null
+        if (uri != null && slot != null) {
+            lifecycleScope.launch {
+                val f = withContext(Dispatchers.IO) { MediaBridge.copyUriToCache(this@MainActivity, uri) }
+                if (f != null) {
+                    val cur = collagePhotos.value.toMutableList()
+                    while (cur.size <= slot) cur.add(null)
+                    cur[slot] = f
+                    collagePhotos.value = cur
+                }
+            }
+        }
+    }
+
+    /** 拼图多选照片（自动填补空格，不粗暴清空已有照片；若已满则替换） */
     private val pickMulti = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(9)) { uris ->
         if (uris.isNotEmpty()) {
             lifecycleScope.launch {
                 val fs = withContext(Dispatchers.IO) {
                     uris.mapNotNull { MediaBridge.copyUriToCache(this@MainActivity, it) }
                 }
-                if (fs.isNotEmpty()) collagePhotos.value = fs
+                if (fs.isNotEmpty()) {
+                    val cur = collagePhotos.value.toMutableList()
+                    if (cur.none { it != null }) {
+                        collagePhotos.value = fs
+                    } else {
+                        var idx = 0
+                        for (i in cur.indices) {
+                            if (cur[i] == null && idx < fs.size) {
+                                cur[i] = fs[idx++]
+                            }
+                        }
+                        while (idx < fs.size && cur.size < 9) {
+                            cur.add(fs[idx++])
+                        }
+                        collagePhotos.value = cur
+                    }
+                }
             }
         }
     }
@@ -57,8 +102,46 @@ class MainActivity : ComponentActivity() {
                 onPickPhoto = {
                     pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 },
+                onPickRaw = {
+                    pickRawDocument.launch(arrayOf("image/*", "application/octet-stream", "*/*"))
+                },
                 onPickCollage = {
                     pickMulti.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                },
+                onPickSlotPhoto = { slotIdx ->
+                    pendingSlotIndex = slotIdx
+                    pickSingleSlot.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                },
+                onClearSlotPhoto = { slotIdx ->
+                    val cur = collagePhotos.value.toMutableList()
+                    if (slotIdx in cur.indices) {
+                        cur[slotIdx] = null
+                        collagePhotos.value = cur
+                    }
+                },
+                onClearCollage = { collagePhotos.value = emptyList() },
+                onShuffleCollage = {
+                    val nonNull = collagePhotos.value.filterNotNull().shuffled()
+                    var k = 0
+                    collagePhotos.value = collagePhotos.value.map { if (it != null) nonNull[k++] else null }
+                },
+                onSwapPhotos = { a, b ->
+                    val l = collagePhotos.value.toMutableList()
+                    val maxIdx = maxOf(a, b)
+                    while (l.size <= maxIdx) l.add(null)
+                    val t = l[a]
+                    l[a] = l[b]
+                    l[b] = t
+                    collagePhotos.value = l
+                },
+                onRestoreCollagePhotos = { restored -> collagePhotos.value = restored },
+                onSendPhotoToCollage = { f ->
+                    val cur = collagePhotos.value.toMutableList()
+                    val emptyIdx = cur.indexOfFirst { it == null }
+                    if (emptyIdx >= 0) cur[emptyIdx] = f
+                    else if (cur.size < 9) cur.add(f)
+                    else cur[0] = f
+                    collagePhotos.value = cur
                 }
             )
         }
