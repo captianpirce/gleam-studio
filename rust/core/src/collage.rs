@@ -1759,10 +1759,53 @@ fn render_single_text_layer(
                 let sh = Rgba([0, 0, 0, 110]);
                 draw_pass(&mut patch, sw * 0.75, sw * 0.95, sh, false);
             }
-            let steps = 12;
-            for k in 0..steps {
-                let a = (k as f32 / steps as f32) * std::f32::consts::TAU;
-                draw_pass(&mut patch, a.cos() * sw, a.sin() * sw, Rgba(*stroke_color), false);
+            let (pw, ph) = patch.dimensions();
+            let mut mask_img = image::RgbaImage::new(pw, ph);
+            draw_pass(&mut mask_img, 0.0, 0.0, Rgba([255, 255, 255, 255]), false);
+
+            let rad = sw.ceil() as i32;
+            let mut offsets: Vec<(i32, i32, f32)> = Vec::new();
+            for dy in -rad..=rad {
+                for dx in -rad..=rad {
+                    let dist = ((dx * dx + dy * dy) as f32).sqrt();
+                    if dist <= sw + 0.5 {
+                        let w = (sw + 0.5 - dist).clamp(0.0, 1.0);
+                        offsets.push((dx, dy, w));
+                    }
+                }
+            }
+            let [sr, sg, sb, sa] = *stroke_color;
+            let sa_f = sa as f32 / 255.0;
+            for y in 0..ph as i32 {
+                for x in 0..pw as i32 {
+                    let mut best = 0.0f32;
+                    for &(dx, dy, w) in &offsets {
+                        let nx = x + dx;
+                        let ny = y + dy;
+                        if nx >= 0 && ny >= 0 && nx < pw as i32 && ny < ph as i32 {
+                            let a = mask_img.get_pixel(nx as u32, ny as u32)[3] as f32 * w;
+                            if a > best {
+                                best = a;
+                                if best >= 254.5 {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    let out_a = (best * sa_f).round().clamp(0.0, 255.0) as u8;
+                    if out_a > 0 {
+                        let dst = patch.get_pixel_mut(x as u32, y as u32);
+                        let src_a = out_a as f32 / 255.0;
+                        let dst_a = dst[3] as f32 / 255.0;
+                        let comp_a = src_a + dst_a * (1.0 - src_a);
+                        if comp_a > 0.0 {
+                            dst[0] = ((sr as f32 * src_a + dst[0] as f32 * dst_a * (1.0 - src_a)) / comp_a).round() as u8;
+                            dst[1] = ((sg as f32 * src_a + dst[1] as f32 * dst_a * (1.0 - src_a)) / comp_a).round() as u8;
+                            dst[2] = ((sb as f32 * src_a + dst[2] as f32 * dst_a * (1.0 - src_a)) / comp_a).round() as u8;
+                            dst[3] = (comp_a * 255.0).round().clamp(0.0, 255.0) as u8;
+                        }
+                    }
+                }
             }
         }
         CollageTextStyle::FilmStamp => {
