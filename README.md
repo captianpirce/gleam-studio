@@ -20,7 +20,7 @@
 
 **色彩管理**：导出可选 `保持原图色域 / Display P3 / sRGB`，基于纯 Rust `moxcms` 做 16-bit 感知意图转换；JPG `APP2` 与 PNG `iCCP` 双向互通，混色域拼图自动统一到同一色域。
 
-### 模板（内置 50 个）
+### 模板（内置 60 个）
 
 左栏两级导航：**模块**（我的模板 / 边框 / 色卡 / 海报 / 画幅）→ 模块内子分组 → 模板卡片。搜索时跨模块找。
 
@@ -170,6 +170,31 @@ gleam-core -i 输入目录 -o 输出目录 -t classic
 gleam-core in.jpg out.jpg --tpl ratio-blur --hide "gps,date"
 gleam-core in.jpg out.jpg -t classic --embed
 gleam-core out.jpg --restore restored.jpg
+```
+
+## 安卓版（Android · arm64-v8a）
+
+原生 Kotlin + Jetpack Compose，与桌面端共用 `rust/core` 的全部算法（相框 / 拼图 / 修图 / 色彩管理 / RAW 线性管线），通过 `rust/android-ffi` 的 JNI 桥接，不重复实现任何渲染逻辑。
+
+- 包名 `com.gleamstudio.app`，minSdk 29（Android 10+），targetSdk 35
+- 三工作台与桌面端一致；拼图 16 版式、画框 60 模板、修图 RAW 14-bit
+- 拖动 / 缩放期间纯 Compose 叠加预览，松手合帧调 JNI；Rust 侧维护字体上下文、相框底图、拼图单图三级缓存
+- 安装包见 [Releases](https://github.com/captianpirce/gleam-studio/releases)
+
+构建（需 JDK 17、Android SDK 35、NDK 27、`cargo-ndk`）：
+
+```powershell
+.\build-android.ps1                      # cargo ndk 交叉编译 -> jniLibs
+cd android; .\gradlew assembleRelease    # R8 压缩 + 签名
+```
+
+签名参数不入库，放在 `android/local.properties`（该文件已被 .gitignore 忽略）：
+
+```properties
+GLEAM_STORE_FILE=gleam-release.jks
+GLEAM_STORE_PASSWORD=你的密码
+GLEAM_KEY_ALIAS=gleam
+GLEAM_KEY_PASSWORD=你的密码
 ```
 
 ## 构建
