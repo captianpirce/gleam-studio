@@ -1,8 +1,12 @@
 package com.gleamstudio.app.storage
 
+import android.Manifest
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.provider.Settings
+import androidx.core.content.ContextCompat
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
@@ -129,55 +133,131 @@ object MediaBridge {
         return freed
     }
 
+    /** 当前系统版本对应的相册/存储权限列表 */
+    fun requiredMediaPermissions(): Array<String> = when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> arrayOf(
+            Manifest.permission.READ_MEDIA_IMAGES,
+            Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+        )
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> arrayOf(
+            Manifest.permission.READ_MEDIA_IMAGES
+        )
+        Build.VERSION.SDK_INT == Build.VERSION_CODES.Q -> arrayOf(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        )
+        else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+
+    /** 检查是否已获得相册读写权限（兼容 Android 14 部分授权） */
+    fun hasMediaPermission(context: Context): Boolean {
+        fun granted(p: String) =
+            ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED
+        return when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE ->
+                granted(Manifest.permission.READ_MEDIA_IMAGES) ||
+                    granted(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
+                granted(Manifest.permission.READ_MEDIA_IMAGES)
+            Build.VERSION.SDK_INT == Build.VERSION_CODES.Q ->
+                granted(Manifest.permission.WRITE_EXTERNAL_STORAGE) &&
+                    granted(Manifest.permission.READ_EXTERNAL_STORAGE)
+            else -> granted(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+    }
+
+    /** 跳转到系统应用权限设置页 */
+    fun openAppSettings(context: Context) {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", context.packageName, null)
+        ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+        runCatching { context.startActivity(intent) }
+    }
+
+    data class SaveGalleryResult(
+        val uri: Uri?,
+        val folder: String = "Download/拾光室",
+        val error: String = ""
+    )
+
     /**
-     * 安全写入系统相册 DCIM/拾光室：
-     * 1. 校验源文件非空；
-     * 2. openOutputStream 返回 null 或写入字节为 0 均视为失败；
-     * 3. 任何异常均删除挂起的 MediaStore 临时记录，且保留 srcFile 不丢数据；
-     * 4. 仅在相册提交确认成功后删除临时导出文件并返回 Uri。
+     * 安全写入系统下载目录（优先 Download/拾光室 → Download → Pictures/拾光室 自动兜底）：
+     * 1. Android 10+ 优先走 MediaStore.Downloads（VOLUME_EXTERNAL_PRIMARY），原样保留所有字节（含尾部 YKFR1 恢复索引），
+     *    在系统「文件管理 → 下载」与相册中均可直接查看；
+     * 2. 若个别系统拒绝子目录写入，依次兜底至 Download 根目录与 Pictures/拾光室；
+     * 3. 任何异常均清理挂起的 MediaStore 临时记录，并返回真实错误原因。
      */
+    fun saveToGalleryDetailed(
+        context: Context,
+        srcFile: File,
+        displayName: String,
+        mimeType: String = if (displayName.endsWith(".png", ignoreCase = true)) "image/png" else "image/jpeg"
+    ): SaveGalleryResult {
+        if (!srcFile.exists() || srcFile.length() <= 0L) {
+            return SaveGalleryResult(null, error = "导出临时文件不存在或为空")
+        }
+        val resolver = context.contentResolver
+        val targets: List<Pair<Uri, String>> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val dlCol = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            val imgCol = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            listOf(
+                dlCol to "${Environment.DIRECTORY_DOWNLOADS}/拾光室",
+                dlCol to Environment.DIRECTORY_DOWNLOADS,
+                imgCol to "${Environment.DIRECTORY_PICTURES}/拾光室"
+            )
+        } else {
+            listOf(MediaStore.Images.Media.EXTERNAL_CONTENT_URI to Environment.DIRECTORY_DOWNLOADS)
+        }
+        var lastError = "写入下载目录被系统拒绝"
+
+        for ((collection, relPath) in targets) {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+                put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, relPath)
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+            }
+            val uri = try {
+                resolver.insert(collection, values)
+            } catch (t: Throwable) {
+                lastError = t.message ?: t.javaClass.simpleName
+                null
+            } ?: continue
+
+            val ok = try {
+                val out = resolver.openOutputStream(uri, "w") ?: error("输出流不可用")
+                val copied = out.use { os ->
+                    srcFile.inputStream().use { inp -> inp.copyTo(os) }
+                }
+                if (copied <= 0L) error("写入字节数为 0")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+                    resolver.update(uri, done, null, null)
+                }
+                true
+            } catch (t: Throwable) {
+                lastError = t.message ?: t.javaClass.simpleName
+                runCatching { resolver.delete(uri, null, null) }
+                false
+            }
+
+            if (ok) {
+                runCatching { srcFile.delete() }
+                return SaveGalleryResult(uri = uri, folder = relPath)
+            }
+        }
+        return SaveGalleryResult(null, error = lastError)
+    }
+
     fun saveToGallery(
         context: Context,
         srcFile: File,
         displayName: String,
         mimeType: String = if (displayName.endsWith(".png", ignoreCase = true)) "image/png" else "image/jpeg"
-    ): Uri? {
-        if (!srcFile.exists() || srcFile.length() <= 0L) return null
-        val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
-            put(MediaStore.Images.Media.MIME_TYPE, mimeType)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_DCIM}/拾光室")
-                put(MediaStore.Images.Media.IS_PENDING, 1)
-            }
-        }
-        val resolver = context.contentResolver
-        val uri = runCatching {
-            resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-        }.getOrNull() ?: return null
-
-        val committed = runCatching {
-            val out = resolver.openOutputStream(uri) ?: error("相册输出流不可用")
-            val copied = out.use { os ->
-                srcFile.inputStream().use { inp -> inp.copyTo(os) }
-            }
-            if (copied <= 0L) error("写入字节数为 0")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val done = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
-                resolver.update(uri, done, null, null)
-            }
-            true
-        }.getOrElse {
-            runCatching { resolver.delete(uri, null, null) }
-            false
-        }
-
-        if (committed) {
-            runCatching { srcFile.delete() }
-            return uri
-        }
-        return null
-    }
+    ): Uri? = saveToGalleryDetailed(context, srcFile, displayName, mimeType).uri
 
     /** 在系统相册中查看刚导出的图片 */
     fun openInGallery(context: Context, uri: Uri, mimeType: String = "image/*") {

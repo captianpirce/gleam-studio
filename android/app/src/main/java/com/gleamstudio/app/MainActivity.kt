@@ -24,6 +24,26 @@ class MainActivity : ComponentActivity() {
     private var pendingSlotIndex: Int? = null
     /** 待还原的相框成品文件列表（走 OpenMultipleDocuments 读取原始未重编码字节，避免系统相册剥离尾部 YKFR1 索引） */
     private val pendingRestoreFiles = mutableStateOf<List<File>>(emptyList())
+    private val hasStoragePermission = mutableStateOf(false)
+    private var pendingPermCallback: ((Boolean) -> Unit)? = null
+
+    private val requestMediaPermissions =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            val granted = MediaBridge.hasMediaPermission(this)
+            hasStoragePermission.value = granted
+            pendingPermCallback?.invoke(granted)
+            pendingPermCallback = null
+        }
+
+    private fun ensureMediaPermission(onResult: (Boolean) -> Unit) {
+        if (MediaBridge.hasMediaPermission(this)) {
+            hasStoragePermission.value = true
+            onResult(true)
+        } else {
+            pendingPermCallback = onResult
+            requestMediaPermissions.launch(MediaBridge.requiredMediaPermissions())
+        }
+    }
 
     private val pickRestoreDocs = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) {
@@ -108,6 +128,12 @@ class MainActivity : ComponentActivity() {
         val logoDir = MediaBridge.ensureAssetsExtracted(this)
         GleamEngine.init(logoDir.absolutePath)
 
+        // 首次进入主动检查并请求相册存储权限，避免保存图片时被国产系统拦截
+        hasStoragePermission.value = MediaBridge.hasMediaPermission(this)
+        if (!hasStoragePermission.value) {
+            requestMediaPermissions.launch(MediaBridge.requiredMediaPermissions())
+        }
+
         setContent {
             GleamApp(
                 selectedPhoto = selectedPhoto.value,
@@ -162,9 +188,16 @@ class MainActivity : ComponentActivity() {
                 },
                 onConsumeRestoreFiles = {
                     pendingRestoreFiles.value = emptyList()
-                }
+                },
+                hasStoragePermission = hasStoragePermission.value,
+                onRequestStoragePermission = { cb -> ensureMediaPermission(cb) }
             )
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        hasStoragePermission.value = MediaBridge.hasMediaPermission(this)
     }
 
     override fun onTrimMemory(level: Int) {

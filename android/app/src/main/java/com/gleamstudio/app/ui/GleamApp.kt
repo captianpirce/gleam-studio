@@ -160,7 +160,9 @@ fun GleamApp(
     onSendPhotoToCollage: (File) -> Unit,
     pendingRestoreFiles: List<File> = emptyList(),
     onPickRestorePhotos: () -> Unit = {},
-    onConsumeRestoreFiles: () -> Unit = {}
+    onConsumeRestoreFiles: () -> Unit = {},
+    hasStoragePermission: Boolean = true,
+    onRequestStoragePermission: ((Boolean) -> Unit) -> Unit = { it(true) }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -473,7 +475,7 @@ fun GleamApp(
             lastExportUri = lastUri
             lastExportMime = lastMime
             val res = snackbar.showSnackbar(
-                message = "已还原 $total 张原图（内嵌 $nFull · 裁切 $nCrop）至 DCIM/拾光室",
+                message = "已还原 $total 张原图（内嵌 $nFull · 裁切 $nCrop）至 Download/拾光室",
                 actionLabel = "查看",
                 duration = SnackbarDuration.Long
             )
@@ -487,7 +489,7 @@ fun GleamApp(
         }
     }
 
-    fun doExport() {
+    fun runExportInternal() {
         if (isExporting) return
         scope.launch {
             isExporting = true
@@ -530,26 +532,50 @@ fun GleamApp(
                     }
                 }
             }
-            val savedUri = if (ok) {
+            val saveRes = if (ok) {
                 withContext(Dispatchers.IO) {
-                    MediaBridge.saveToGallery(context, tmp, "Gleam_${mode.name}_$stamp.$ext", mime)
+                    MediaBridge.saveToGalleryDetailed(context, tmp, "Gleam_${mode.name}_$stamp.$ext", mime)
                 }
-            } else null
+            } else MediaBridge.SaveGalleryResult(null, error = err)
             isExporting = false
 
-            if (savedUri != null) {
-                lastExportUri = savedUri
+            if (saveRes.uri != null) {
+                lastExportUri = saveRes.uri
                 lastExportMime = mime
                 val res = snackbar.showSnackbar(
-                    message = "已导出至 DCIM/拾光室（${settings.exportFormat.label}）",
+                    message = "已导出至 ${saveRes.folder}（${settings.exportFormat.label}）",
                     actionLabel = "查看",
                     duration = SnackbarDuration.Long
                 )
                 if (res == SnackbarResult.ActionPerformed) {
-                    MediaBridge.openInGallery(context, savedUri, mime)
+                    MediaBridge.openInGallery(context, saveRes.uri, mime)
                 }
             } else {
-                snackbar.showSnackbar("导出失败：${err.ifBlank { "写入相册异常" }}")
+                val reason = err.ifBlank { saveRes.error.ifBlank { "写入相册被系统拒绝" } }
+                val act = snackbar.showSnackbar(
+                    message = "保存失败：$reason",
+                    actionLabel = "去授权",
+                    duration = SnackbarDuration.Long
+                )
+                if (act == SnackbarResult.ActionPerformed) {
+                    MediaBridge.openAppSettings(context)
+                }
+            }
+        }
+    }
+
+    fun doExport() {
+        if (isExporting) return
+        if (MediaBridge.hasMediaPermission(context)) {
+            runExportInternal()
+        } else {
+            onRequestStoragePermission { granted ->
+                if (granted) {
+                    runExportInternal()
+                } else {
+                    // 即使仅部分授权或未显式授予，也尝试 MediaStore 写入；若仍失败则引导跳转权限设置页
+                    runExportInternal()
+                }
             }
         }
     }
@@ -1328,6 +1354,16 @@ fun GleamApp(
                     }
                 },
                 onPickRestorePhotos = onPickRestorePhotos,
+                hasStoragePermission = hasStoragePermission,
+                onRequestStoragePermission = {
+                    if (hasStoragePermission) {
+                        MediaBridge.openAppSettings(context)
+                    } else {
+                        onRequestStoragePermission { granted ->
+                            if (!granted) MediaBridge.openAppSettings(context)
+                        }
+                    }
+                },
                 onDismiss = { showSettings = false }
             )
         }

@@ -44,7 +44,7 @@ android {
         applicationId = "com.gleamstudio.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 212
+        versionCode = 213
         versionName = "2.0.1"
 
         ndk {

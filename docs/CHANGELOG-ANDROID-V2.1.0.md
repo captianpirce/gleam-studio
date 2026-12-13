@@ -28,6 +28,11 @@
 - **`Panels.kt`**：拆分 1665 行单文件为独立模块；补齐相框 7 项显示开关、4 项文字覆写及「发往修图/发往拼图」；补齐修图 A/B 对比、复位与 `.gs.json` 保存；补齐贴纸管理与双击文字快编 Sheet。
 - **`MediaBridge.kt` & `AndroidManifest.xml`**：修复导入缓存同名覆盖问题；导出相册支持 PNG/JPG 并返回 `Uri`，Snackbar 挂接「查看 / 分享」；补充 `windowSoftInputMode="adjustResize"`。
 
+### 5. 相册保存修复：权限声明 + 自动申请 + 多路径兜底（P0，第二轮）
+- **`AndroidManifest.xml`**：新增 `READ_MEDIA_IMAGES`（Android 13+）、`READ_MEDIA_VISUAL_USER_SELECTED`（Android 14+）、`READ_EXTERNAL_STORAGE`（`maxSdkVersion=32`）、`WRITE_EXTERNAL_STORAGE`（`maxSdkVersion=29`）与 `android:requestLegacyExternalStorage="true"`，解决国产定制系统因未声明相册权限而拦截保存。
+- **权限链路（`MainActivity.kt` / `GleamApp.kt` / `SettingsSheet.kt`）**：首次启动自动弹系统相册权限；点「导出」前经 `doExport()` 二次检查并复用 `RequestMultiplePermissions`；被永久拒绝时提示栏直接给「去授权」跳系统权限设置页；设置面板新增「相册保存权限」状态行与授权入口。
+- **多路径兜底写入（`MediaBridge.kt`）**：新增 `requiredMediaPermissions()` / `hasMediaPermission()` / `openAppSettings()` / `SaveGalleryResult` / `saveToGalleryDetailed()`。Android 10+ 优先 `MediaStore.Downloads`（`Download/拾光室` → `Download` → `Pictures/拾光室` 依次兜底），原样保留尾部 `YKFR1` 可恢复索引字节、不被相册重编码；失败返回系统真实错误原因而非笼统「写入异常」。
+
 ## 本机构建方法
 
 1. 将本包 `src/android/` 和 `src/rust-android-ffi/` 覆盖到你本机对应目录。

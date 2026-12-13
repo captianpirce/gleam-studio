@@ -49,6 +49,8 @@ fun SettingsSheet(
     onUpdate: (AppSettings) -> Unit,
     onClearCache: () -> Unit,
     onPickRestorePhotos: () -> Unit,
+    hasStoragePermission: Boolean = true,
+    onRequestStoragePermission: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -208,6 +210,28 @@ fun SettingsSheet(
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            // 5b. 相册存储权限状态
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("相册保存权限", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        if (hasStoragePermission) "已授权，可直接导出保存至系统相册"
+                        else "未授权，导出图片可能被系统拦截",
+                        fontSize = 11.sp,
+                        color = if (hasStoragePermission) MaterialTheme.colorScheme.onSurfaceVariant else GleamAccent
+                    )
+                }
+                OutlinedButton(
+                    onClick = onRequestStoragePermission,
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(if (hasStoragePermission) "权限设置" else "立即授权", fontSize = 12.sp)
+                }
+            }
 
             // 6. 缓存管理
             Row(
