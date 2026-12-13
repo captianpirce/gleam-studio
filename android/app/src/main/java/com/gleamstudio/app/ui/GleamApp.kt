@@ -157,7 +157,10 @@ fun GleamApp(
     onShuffleCollage: () -> Unit,
     onSwapPhotos: (Int, Int) -> Unit,
     onRestoreCollagePhotos: (List<File?>) -> Unit,
-    onSendPhotoToCollage: (File) -> Unit
+    onSendPhotoToCollage: (File) -> Unit,
+    pendingRestoreFiles: List<File> = emptyList(),
+    onPickRestorePhotos: () -> Unit = {},
+    onConsumeRestoreFiles: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -339,6 +342,7 @@ fun GleamApp(
         if (includeExport) {
             put("exif_mode", settings.exifMode.wire)
             put("format", settings.exportFormat.ext)
+            put("restore_mode", settings.restoreMode.wire)
         }
     }.toString()
 
@@ -422,6 +426,65 @@ fun GleamApp(
             collageSlots = List(slotCount) { i -> collageSlots.getOrNull(i) ?: CollageSlot() }
         }
         if (colSelSlot != null && colSelSlot!! >= slotCount) colSelSlot = null
+    }
+
+    // 批量从相框成品还原原图（自动识别内嵌原图 / 裁切索引，还原后存入 DCIM/拾光室）
+    LaunchedEffect(pendingRestoreFiles) {
+        if (pendingRestoreFiles.isEmpty()) return@LaunchedEffect
+        val files = pendingRestoreFiles.toList()
+        onConsumeRestoreFiles()
+        isExporting = true
+        var nFull = 0
+        var nCrop = 0
+        var lastUri: Uri? = null
+        var lastMime = "image/jpeg"
+        var lastErr = ""
+        withContext(Dispatchers.IO) {
+            val stamp = System.currentTimeMillis()
+            files.forEachIndexed { idx, f ->
+                val base = File(context.cacheDir, "restore_${stamp}_$idx").absolutePath
+                val r = GleamEngine.restoreImage(f.absolutePath, base)
+                if (r.ok && r.path.isNotBlank()) {
+                    val outFile = File(r.path)
+                    if (outFile.exists()) {
+                        val ext = r.ext.lowercase().ifBlank { "jpg" }
+                        val mime = when (ext) {
+                            "png" -> "image/png"
+                            "webp" -> "image/webp"
+                            else -> "image/jpeg"
+                        }
+                        val stem = f.nameWithoutExtension.removeSuffix("_framed")
+                        val uri = MediaBridge.saveToGallery(context, outFile, "${stem}_restored_$idx.$ext", mime)
+                        runCatching { outFile.delete() }
+                        if (uri != null) {
+                            if (r.mode == "full") nFull++ else nCrop++
+                            lastUri = uri
+                            lastMime = mime
+                        }
+                    }
+                } else if (r.error.isNotBlank()) {
+                    lastErr = r.error
+                }
+            }
+        }
+        isExporting = false
+        val total = nFull + nCrop
+        if (total > 0 && lastUri != null) {
+            lastExportUri = lastUri
+            lastExportMime = lastMime
+            val res = snackbar.showSnackbar(
+                message = "已还原 $total 张原图（内嵌 $nFull · 裁切 $nCrop）至 DCIM/拾光室",
+                actionLabel = "查看",
+                duration = SnackbarDuration.Long
+            )
+            if (res == SnackbarResult.ActionPerformed) {
+                MediaBridge.openInGallery(context, lastUri!!, lastMime)
+            }
+        } else {
+            snackbar.showSnackbar(
+                lastErr.ifBlank { "未检测到可恢复信息（仅「裁切索引」或「内嵌原图」导出的成品支持还原）" }
+            )
+        }
     }
 
     fun doExport() {
@@ -724,6 +787,7 @@ fun GleamApp(
                     selectedPhoto?.let { onSendPhotoToCollage(it) }
                     mode = WorkMode.COLLAGE
                 },
+                onPickRestorePhotos = onPickRestorePhotos,
                 modifier = Modifier.fillMaxSize(),
                 headerDragModifier = headerDragModifier
             )
@@ -1263,6 +1327,7 @@ fun GleamApp(
                         snackbar.showSnackbar("已清理缓存 ${String.format("%.1f MB", freed / (1024.0 * 1024.0))}")
                     }
                 },
+                onPickRestorePhotos = onPickRestorePhotos,
                 onDismiss = { showSettings = false }
             )
         }

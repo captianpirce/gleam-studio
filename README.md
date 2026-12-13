@@ -178,14 +178,16 @@ gleam-core out.jpg --restore restored.jpg
 cd android; .\gradlew assembleRelease    # R8 压缩 + 签名
 ```
 
-签名参数不入库，放在 `android/local.properties`（该文件已被 .gitignore 忽略）：
+签名不进仓库：运行一次 `.\scripts\setup-signing.ps1`（或 `./scripts/setup-signing.sh`），它会把密钥生成到本机持久目录 `~/.gleam/gleam-release.jks` 与 `~/.gleam/signing.properties`，此后无论编 debug 还是 release、或换一版源码解压，都用同一把证书，**手机直接覆盖安装、不用先卸载**。也支持环境变量或 `android/local.properties`（已被 .gitignore 忽略）覆盖：
 
 ```properties
-GLEAM_STORE_FILE=gleam-release.jks
+GLEAM_STORE_FILE=~/.gleam/gleam-release.jks
 GLEAM_STORE_PASSWORD=你的密码
 GLEAM_KEY_ALIAS=gleam
 GLEAM_KEY_PASSWORD=你的密码
 ```
+
+未生成正式密钥时，debug 与 release 会统一退回到本机固定的 `~/.android/debug.keystore`，所以即使只出 `assembleRelease` 也照样能覆盖安装。
 
 ## 构建
 

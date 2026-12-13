@@ -36,6 +36,7 @@ import com.gleamstudio.app.storage.AppSettings
 import com.gleamstudio.app.storage.ExifMode
 import com.gleamstudio.app.storage.ExportFormat
 import com.gleamstudio.app.storage.PreviewQuality
+import com.gleamstudio.app.storage.RestoreMode
 import com.gleamstudio.app.storage.ThemeMode
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -45,6 +46,7 @@ fun SettingsSheet(
     cacheBytes: Long,
     onUpdate: (AppSettings) -> Unit,
     onClearCache: () -> Unit,
+    onPickRestorePhotos: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -140,6 +142,35 @@ fun SettingsSheet(
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+
+            // 4b. 相框可恢复导出与原图还原
+            SettingSection("相框可恢复导出") {
+                SegmentedChoices(
+                    items = RestoreMode.entries,
+                    selected = settings.restoreMode,
+                    labelOf = { it.label },
+                    onSelect = { onUpdate(settings.copy(restoreMode = it)) }
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    if (settings.exifMode == ExifMode.STRIP && settings.restoreMode == RestoreMode.FULL)
+                        "当前已开启「完全隐私」模式，导出时将自动跳过内嵌原图以防原文件携带 GPS"
+                    else settings.restoreMode.desc,
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        onDismiss()
+                        onPickRestorePhotos()
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("从相框成品还原原图（支持批量 / 桌面端成品）", fontSize = 12.sp)
+                }
             }
 
             // 5. 预览性能与触感反馈

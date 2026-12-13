@@ -11,7 +11,7 @@ use jni::sys::{jint, jstring};
 use jni::JNIEnv;
 use serde::{Deserialize, Serialize};
 use gleam_core::develop::{self, EditRecipe, LinearImage};
-use gleam_core::{collage, exif_orientation, exif_write, icc, meta, raw, render};
+use gleam_core::{collage, embed, exif_orientation, exif_write, icc, meta, raw, render};
 
 struct MobileSession {
     logo_dir: PathBuf,
@@ -217,6 +217,7 @@ struct FrameParams {
     show_logo: Option<bool>,
     exif_mode: Option<String>,
     format: Option<String>,
+    restore_mode: Option<String>,
 }
 
 fn build_frame_show(fp: &FrameParams) -> render::Show {
@@ -455,12 +456,106 @@ pub extern "system" fn Java_com_gleamstudio_app_engine_GleamEngine_nativeExportF
         }
         let exif_mode = fp.exif_mode.as_deref().unwrap_or("keep");
         buf = apply_exif(buf, Path::new(&path_str), ext, exif_mode);
+        // 可恢复导出：支持裁切索引（+~100B）与内嵌原图（逐字节无损）；完全隐私模式下自动禁用内嵌原图防 GPS 泄露
+        let raw_rm = fp.restore_mode.as_deref().unwrap_or("none");
+        let rm = if exif_mode == "strip" && raw_rm == "full" { "none" } else { raw_rm };
+        match rm {
+            "full" => {
+                if let Ok(orig) = std::fs::read(&path_str) {
+                    let orig_ext = Path::new(&path_str)
+                        .extension()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("jpg");
+                    buf = embed::embed(&buf, &orig, &tid, orig_ext);
+                }
+            }
+            "crop" => {
+                let info = render::layout_info_ctx(&scaled, &m, &tpl, &ctx);
+                if info.restorable {
+                    let idx = embed::CropIndex {
+                        tpl: tid.clone(),
+                        pad: info.pad,
+                        bar: info.bar,
+                        ox: info.ox,
+                        oy: info.oy,
+                        ow: info.orig_w.max(1),
+                        oh: info.orig_h.max(1),
+                        cw: info.canvas_w,
+                        ch: info.canvas_h,
+                    };
+                    buf = embed::write_crop(&buf, &idx);
+                }
+            }
+            _ => {}
+        }
         std::fs::write(&out_str, buf).map_err(|e| e.to_string())?;
         Ok(())
     })();
 
     let msg = match res {
         Ok(()) => r#"{"ok":true}"#.to_string(),
+        Err(e) => serde_json::json!({"ok": false, "error": e}).to_string(),
+    };
+    ret_str(&mut env, &msg)
+}
+
+/// 5b. 从拾光室可恢复成品图中还原原图（自动识别内嵌原图逐字节还原 / 裁切索引裁回原图，兼容桌面端 YKFR1 格式）
+#[no_mangle]
+pub extern "system" fn Java_com_gleamstudio_app_engine_GleamEngine_nativeRestoreImage(
+    mut env: JNIEnv,
+    _class: JClass,
+    in_path: JString,
+    out_path_base: JString,
+) -> jstring {
+    let in_str = jstr(&mut env, in_path);
+    let out_base = jstr(&mut env, out_path_base);
+
+    let res = (|| -> Result<serde_json::Value, String> {
+        let data = std::fs::read(&in_str).map_err(|e| format!("读取成品文件失败: {}", e))?;
+
+        // ① 优先检查内嵌原图（逐字节 100% 无损）
+        if let Some(r) = embed::restore(&data) {
+            let ext = if r.ext.is_empty() { "jpg".to_string() } else { r.ext.to_lowercase() };
+            let dst = format!("{}.{}", out_base, ext);
+            std::fs::write(&dst, &r.original).map_err(|e| format!("写出还原原图失败: {}", e))?;
+            return Ok(serde_json::json!({
+                "ok": true,
+                "mode": "full",
+                "ext": ext,
+                "path": dst,
+                "tpl": r.tpl
+            }));
+        }
+
+        // ② 其次检查裁切索引（解码成品 → 裁掉边框 → 保留原图 ICC + EXIF）
+        if let Some((idx, jlen)) = embed::read_crop(&data) {
+            let dynimg = image::load_from_memory(&data[..jlen])
+                .map_err(|e| format!("解码成品图失败: {}", e))?;
+            let img = dynimg.to_rgb8();
+            let restored = embed::crop_original(&img, &idx);
+            let mut bytes = encode_jpeg(&restored, 96)?;
+            if let Some(ic) = icc::read_icc(Path::new(&in_str)) {
+                bytes = icc::attach_icc(bytes, &ic, "jpg");
+            }
+            if let Some(tiff) = exif_write::extract_exif(&data[..jlen]) {
+                bytes = exif_write::attach(bytes, &tiff, "jpg");
+            }
+            let dst = format!("{}.jpg", out_base);
+            std::fs::write(&dst, &bytes).map_err(|e| format!("写出裁切原图失败: {}", e))?;
+            return Ok(serde_json::json!({
+                "ok": true,
+                "mode": "crop",
+                "ext": "jpg",
+                "path": dst,
+                "tpl": idx.tpl
+            }));
+        }
+
+        Err("该图片不含拾光室可恢复信息（仅「裁切索引」或「内嵌原图」模式导出的成品支持还原）".to_string())
+    })();
+
+    let msg = match res {
+        Ok(v) => v.to_string(),
         Err(e) => serde_json::json!({"ok": false, "error": e}).to_string(),
     };
     ret_str(&mut env, &msg)

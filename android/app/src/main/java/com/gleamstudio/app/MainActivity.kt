@@ -22,6 +22,19 @@ class MainActivity : ComponentActivity() {
     /** 拼图各格子的照片列表（支持 null 表示空格，点哪格填哪格） */
     private val collagePhotos = mutableStateOf<List<File?>>(emptyList())
     private var pendingSlotIndex: Int? = null
+    /** 待还原的相框成品文件列表（走 OpenMultipleDocuments 读取原始未重编码字节，避免系统相册剥离尾部 YKFR1 索引） */
+    private val pendingRestoreFiles = mutableStateOf<List<File>>(emptyList())
+
+    private val pickRestoreDocs = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) {
+            lifecycleScope.launch {
+                val fs = withContext(Dispatchers.IO) {
+                    uris.mapNotNull { MediaBridge.copyUriToCache(this@MainActivity, it) }
+                }
+                if (fs.isNotEmpty()) pendingRestoreFiles.value = fs
+            }
+        }
+    }
 
     private val pickMedia = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
@@ -142,6 +155,13 @@ class MainActivity : ComponentActivity() {
                     else if (cur.size < 9) cur.add(f)
                     else cur[0] = f
                     collagePhotos.value = cur
+                },
+                pendingRestoreFiles = pendingRestoreFiles.value,
+                onPickRestorePhotos = {
+                    pickRestoreDocs.launch(arrayOf("image/*"))
+                },
+                onConsumeRestoreFiles = {
+                    pendingRestoreFiles.value = emptyList()
                 }
             )
         }

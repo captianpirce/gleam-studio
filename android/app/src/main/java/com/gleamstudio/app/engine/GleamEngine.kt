@@ -109,6 +109,15 @@ data class OpenDevelopResult(
     val recipe: EditRecipe
 )
 
+data class RestoreImageResult(
+    val ok: Boolean,
+    val mode: String,
+    val ext: String,
+    val path: String,
+    val tpl: String,
+    val error: String
+)
+
 object GleamEngine {
     init {
         System.loadLibrary("gleam_android")
@@ -122,6 +131,7 @@ object GleamEngine {
     @JvmStatic private external fun nativeOpenDevelop(photoPath: String, maxSide: Int): String
     @JvmStatic private external fun nativeRenderDevelopPreview(recipeJson: String): ByteArray
     @JvmStatic private external fun nativeExportDevelop(photoPath: String, outPath: String, recipeJson: String, quality: Int, maxSide: Int): String
+    @JvmStatic private external fun nativeRestoreImage(inPath: String, outPathBase: String): String
     @JvmStatic private external fun nativeReleaseDevelopCache()
 
     fun init(logoDir: String, fontBold: String = "", fontReg: String = ""): String =
@@ -208,6 +218,18 @@ object GleamEngine {
         val payload = JSONObject(recipe.toJson()).apply { put("_exif_mode", exifMode) }.toString()
         val o = JSONObject(nativeExportDevelop(photoPath, outPath, payload, quality, maxSide))
         return o.optBoolean("ok", false) to o.optString("error", "")
+    }
+
+    fun restoreImage(inPath: String, outPathBase: String): RestoreImageResult {
+        val o = JSONObject(nativeRestoreImage(inPath, outPathBase))
+        return RestoreImageResult(
+            ok = o.optBoolean("ok", false),
+            mode = o.optString("mode", ""),
+            ext = o.optString("ext", "jpg"),
+            path = o.optString("path", ""),
+            tpl = o.optString("tpl", ""),
+            error = o.optString("error", "")
+        )
     }
 
     fun releaseDevelopCache() = nativeReleaseDevelopCache()

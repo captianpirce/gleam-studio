@@ -24,12 +24,19 @@ enum class PreviewQuality(val label: String, val dragSide: Int, val settleSide: 
     HIGH("高清优先", 960, 1600)
 }
 
+enum class RestoreMode(val label: String, val wire: String, val desc: String) {
+    NONE("纯成品", "none", "不附带恢复信息，文件体积最小"),
+    CROP("裁切索引", "crop", "尾部附约 100 字节索引，可裁掉相框拿回原图（推荐）"),
+    FULL("内嵌原图", "full", "尾部完整附带原图字节，可逐字节 100% 无损还原")
+}
+
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.DARK,
     val exportFormat: ExportFormat = ExportFormat.JPG,
     val jpegQuality: Int = 95,
     val exportMaxSide: Int = 0, // 0 = 原尺寸 / 拼图默认 4096
     val exifMode: ExifMode = ExifMode.NO_GPS,
+    val restoreMode: RestoreMode = RestoreMode.CROP,
     val previewQuality: PreviewQuality = PreviewQuality.SMOOTH,
     val hapticsEnabled: Boolean = true
 )
@@ -50,12 +57,15 @@ object GleamPrefs {
             .getOrDefault(ExifMode.NO_GPS)
         val prev = runCatching { PreviewQuality.valueOf(sp.getString("previewQuality", PreviewQuality.SMOOTH.name)!!) }
             .getOrDefault(PreviewQuality.SMOOTH)
+        val rm = runCatching { RestoreMode.valueOf(sp.getString("restoreMode", RestoreMode.CROP.name)!!) }
+            .getOrDefault(RestoreMode.CROP)
         return AppSettings(
             themeMode = theme,
             exportFormat = fmt,
             jpegQuality = sp.getInt("jpegQuality", 95).coerceIn(60, 100),
             exportMaxSide = sp.getInt("exportMaxSide", 0),
             exifMode = exif,
+            restoreMode = rm,
             previewQuality = prev,
             hapticsEnabled = sp.getBoolean("hapticsEnabled", true)
         )
@@ -68,6 +78,7 @@ object GleamPrefs {
             .putInt("jpegQuality", s.jpegQuality.coerceIn(60, 100))
             .putInt("exportMaxSide", s.exportMaxSide)
             .putString("exifMode", s.exifMode.name)
+            .putString("restoreMode", s.restoreMode.name)
             .putString("previewQuality", s.previewQuality.name)
             .putBoolean("hapticsEnabled", s.hapticsEnabled)
             .apply()

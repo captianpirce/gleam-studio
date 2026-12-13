@@ -34,6 +34,11 @@ android/app/src/main/jniLibs/
 android/app/src/main/assets/logo_png/
 android/app/src/main/assets/stickers/
 
+# ---- 签名材料（密钥只放本机 ~/.gleam/，永不入库）----
+*.jks
+*.keystore
+signing.properties
+
 # ---- 其它 ----
 *.log
 *.bak

@@ -192,6 +192,7 @@ fun FramePanelContent(
     hasPhoto: Boolean,
     onSendToDevelop: () -> Unit,
     onSendToCollage: () -> Unit,
+    onPickRestorePhotos: () -> Unit,
     modifier: Modifier = Modifier,
     headerDragModifier: Modifier = Modifier
 ) {
@@ -323,6 +324,12 @@ fun FramePanelContent(
                         ) { Text("发往拼图", fontSize = 12.sp) }
                     }
                 }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onPickRestorePhotos,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().height(38.dp)
+                ) { Text("从相框成品还原原图", fontSize = 12.sp) }
             } else {
                 Text("水印信息开关", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(6.dp))
