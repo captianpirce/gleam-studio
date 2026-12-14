@@ -50,7 +50,9 @@ fun SettingsSheet(
     onClearCache: () -> Unit,
     onPickRestorePhotos: () -> Unit,
     hasStoragePermission: Boolean = true,
+    hasAllFilesPermission: Boolean = true,
     onRequestStoragePermission: () -> Unit = {},
+    onRequestAllFilesPermission: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -211,16 +213,16 @@ fun SettingsSheet(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            // 5b. 相册存储权限状态
+            // 5b. 相册与所有文件读写权限状态
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("相册保存权限", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text("相册媒体权限", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     Text(
-                        if (hasStoragePermission) "已授权，可直接导出保存至系统相册"
-                        else "未授权，导出图片可能被系统拦截",
+                        if (hasStoragePermission) "已授权读取相册图片"
+                        else "未授权，可能无法读取相册照片",
                         fontSize = 11.sp,
                         color = if (hasStoragePermission) MaterialTheme.colorScheme.onSurfaceVariant else GleamAccent
                     )
@@ -230,6 +232,26 @@ fun SettingsSheet(
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Text(if (hasStoragePermission) "权限设置" else "立即授权", fontSize = 12.sp)
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("所有文件访问权限", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        if (hasAllFilesPermission) "已开启，支持自由读取 RAW/成品与写入下载目录"
+                        else "未开启，建议开启「允许管理所有文件」以完整读写文件",
+                        fontSize = 11.sp,
+                        color = if (hasAllFilesPermission) MaterialTheme.colorScheme.onSurfaceVariant else GleamAccent
+                    )
+                }
+                OutlinedButton(
+                    onClick = onRequestAllFilesPermission,
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(if (hasAllFilesPermission) "已开启" else "去开启", fontSize = 12.sp)
                 }
             }
 

@@ -25,6 +25,7 @@ class MainActivity : ComponentActivity() {
     /** 待还原的相框成品文件列表（走 OpenMultipleDocuments 读取原始未重编码字节，避免系统相册剥离尾部 YKFR1 索引） */
     private val pendingRestoreFiles = mutableStateOf<List<File>>(emptyList())
     private val hasStoragePermission = mutableStateOf(false)
+    private val hasAllFilesPermission = mutableStateOf(false)
     private var pendingPermCallback: ((Boolean) -> Unit)? = null
 
     private val requestMediaPermissions =
@@ -128,8 +129,9 @@ class MainActivity : ComponentActivity() {
         val logoDir = MediaBridge.ensureAssetsExtracted(this)
         GleamEngine.init(logoDir.absolutePath)
 
-        // 首次进入主动检查并请求相册存储权限，避免保存图片时被国产系统拦截
+        // 首次进入主动检查并请求相册与文件权限，避免读写 RAW 与保存图片时被系统拦截
         hasStoragePermission.value = MediaBridge.hasMediaPermission(this)
+        hasAllFilesPermission.value = MediaBridge.hasAllFilesPermission()
         if (!hasStoragePermission.value) {
             requestMediaPermissions.launch(MediaBridge.requiredMediaPermissions())
         }
@@ -190,7 +192,9 @@ class MainActivity : ComponentActivity() {
                     pendingRestoreFiles.value = emptyList()
                 },
                 hasStoragePermission = hasStoragePermission.value,
-                onRequestStoragePermission = { cb -> ensureMediaPermission(cb) }
+                hasAllFilesPermission = hasAllFilesPermission.value,
+                onRequestStoragePermission = { cb -> ensureMediaPermission(cb) },
+                onRequestAllFilesPermission = { MediaBridge.openAllFilesPermissionSettings(this) }
             )
         }
     }
@@ -198,6 +202,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         hasStoragePermission.value = MediaBridge.hasMediaPermission(this)
+        hasAllFilesPermission.value = MediaBridge.hasAllFilesPermission()
     }
 
     override fun onTrimMemory(level: Int) {

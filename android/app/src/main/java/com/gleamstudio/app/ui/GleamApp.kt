@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -162,7 +163,9 @@ fun GleamApp(
     onPickRestorePhotos: () -> Unit = {},
     onConsumeRestoreFiles: () -> Unit = {},
     hasStoragePermission: Boolean = true,
-    onRequestStoragePermission: ((Boolean) -> Unit) -> Unit = { it(true) }
+    hasAllFilesPermission: Boolean = true,
+    onRequestStoragePermission: ((Boolean) -> Unit) -> Unit = { it(true) },
+    onRequestAllFilesPermission: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -171,6 +174,7 @@ fun GleamApp(
     // 全局设置（持久化到 SharedPreferences）
     var settings by remember { mutableStateOf(GleamPrefs.load(context)) }
     var showSettings by remember { mutableStateOf(false) }
+    var dismissedAllFilesPrompt by remember { mutableStateOf(false) }
     var cacheBytes by remember { mutableStateOf(0L) }
 
     val systemDark = isSystemInDarkTheme()
@@ -558,7 +562,8 @@ fun GleamApp(
                     duration = SnackbarDuration.Long
                 )
                 if (act == SnackbarResult.ActionPerformed) {
-                    MediaBridge.openAppSettings(context)
+                    if (!hasAllFilesPermission) onRequestAllFilesPermission()
+                    else MediaBridge.openAppSettings(context)
                 }
             }
         }
@@ -1355,6 +1360,8 @@ fun GleamApp(
                 },
                 onPickRestorePhotos = onPickRestorePhotos,
                 hasStoragePermission = hasStoragePermission,
+                hasAllFilesPermission = hasAllFilesPermission,
+                onRequestAllFilesPermission = onRequestAllFilesPermission,
                 onRequestStoragePermission = {
                     if (hasStoragePermission) {
                         MediaBridge.openAppSettings(context)
@@ -1365,6 +1372,33 @@ fun GleamApp(
                     }
                 },
                 onDismiss = { showSettings = false }
+            )
+        }
+
+        // 未开启「所有文件访问权限」时引导一键直达系统开关（确保可读取 RAW / 可恢复成品并写入下载目录）
+        if (!hasAllFilesPermission && !dismissedAllFilesPrompt) {
+            AlertDialog(
+                onDismissRequest = { dismissedAllFilesPrompt = true },
+                title = { Text("需要开启文件读写权限", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+                text = {
+                    Text(
+                        "为确保能正常读取相机 RAW 原片、相框可恢复成品，并将导出图片保存到系统下载目录（Download/拾光室），请在接下来的页面中打开「允许管理所有文件」开关。",
+                        fontSize = 13.sp
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        dismissedAllFilesPrompt = true
+                        onRequestAllFilesPermission()
+                    }) {
+                        Text("去开启", color = GleamAccent, fontWeight = FontWeight.SemiBold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { dismissedAllFilesPrompt = true }) {
+                        Text("稍后再说")
+                    }
+                }
             )
         }
 

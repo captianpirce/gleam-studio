@@ -11,6 +11,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -166,6 +167,32 @@ object MediaBridge {
         }
     }
 
+    /** 检查是否已开启 Android 11+「所有文件访问权限」（MANAGE_EXTERNAL_STORAGE） */
+    fun hasAllFilesPermission(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            true
+        }
+
+    /** 跳转到系统「所有文件访问权限」开关页（直达本应用授权项） */
+    fun openAllFilesPermissionSettings(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val specific = Intent(
+                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:${context.packageName}")
+            ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+            val started = runCatching { context.startActivity(specific); true }.getOrDefault(false)
+            if (started) return
+            val general = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val startedGeneral = runCatching { context.startActivity(general); true }.getOrDefault(false)
+            if (startedGeneral) return
+        }
+        openAppSettings(context)
+    }
+
     /** 跳转到系统应用权限设置页 */
     fun openAppSettings(context: Context) {
         val intent = Intent(
@@ -249,6 +276,27 @@ object MediaBridge {
                 return SaveGalleryResult(uri = uri, folder = relPath)
             }
         }
+
+        // 终极兜底：若已获得「所有文件访问权限」，直接写入公共 Download/拾光室 并通知系统媒体库扫描
+        if (hasAllFilesPermission()) {
+            val directRes = runCatching {
+                val dlRoot = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                val outDir = File(dlRoot, "拾光室").apply { mkdirs() }
+                val targetDir = if (outDir.exists() && outDir.canWrite()) outDir else dlRoot.apply { mkdirs() }
+                val dst = File(targetDir, displayName)
+                srcFile.inputStream().use { inp -> dst.outputStream().use { os -> inp.copyTo(os) } }
+                if (!dst.exists() || dst.length() <= 0L) error("直接写入下载目录失败")
+                MediaScannerConnection.scanFile(context, arrayOf(dst.absolutePath), arrayOf(mimeType), null)
+                runCatching { srcFile.delete() }
+                val rel = if (targetDir == outDir) "Download/拾光室" else "Download"
+                SaveGalleryResult(uri = Uri.fromFile(dst), folder = rel)
+            }.getOrElse { t ->
+                SaveGalleryResult(null, error = t.message ?: lastError)
+            }
+            if (directRes.uri != null) return directRes
+            lastError = directRes.error
+        }
+
         return SaveGalleryResult(null, error = lastError)
     }
 

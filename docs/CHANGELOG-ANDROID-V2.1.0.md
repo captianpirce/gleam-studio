@@ -33,6 +33,15 @@
 - **权限链路（`MainActivity.kt` / `GleamApp.kt` / `SettingsSheet.kt`）**：首次启动自动弹系统相册权限；点「导出」前经 `doExport()` 二次检查并复用 `RequestMultiplePermissions`；被永久拒绝时提示栏直接给「去授权」跳系统权限设置页；设置面板新增「相册保存权限」状态行与授权入口。
 - **多路径兜底写入（`MediaBridge.kt`）**：新增 `requiredMediaPermissions()` / `hasMediaPermission()` / `openAppSettings()` / `SaveGalleryResult` / `saveToGalleryDetailed()`。Android 10+ 优先 `MediaStore.Downloads`（`Download/拾光室` → `Download` → `Pictures/拾光室` 依次兜底），原样保留尾部 `YKFR1` 可恢复索引字节、不被相册重编码；失败返回系统真实错误原因而非笼统「写入异常」。
 
+### 6. 全文件读写权限：MANAGE_EXTERNAL_STORAGE + 启动引导 + 下载目录直写兜底（P0，第三轮）
+
+Android 11 起 `READ_MEDIA_IMAGES` 只能读到 MediaStore 索引里的图片，相机 RAW 原片（`DCIM/*.dng` 等非索引路径）与公共 `Download` 目录都读不到、也写不进，导致选 RAW 空白与导出失败。本轮补齐文件级权限：
+
+- **`AndroidManifest.xml`**：新增 `MANAGE_EXTERNAL_STORAGE`（配 `tools:ignore="ScopedStorage"`），并把 `WRITE_EXTERNAL_STORAGE` 的 `maxSdkVersion` 由 29 放宽到 **32**；`xmlns:tools` 随之引入。
+- **`storage/MediaBridge.kt`**：新增 `hasAllFilesPermission()`（`Environment.isExternalStorageManager()`，Android 11 以下恒 true）与 `openAllFilesPermissionSettings(context)`：优先 `Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION`（带 `package:` 直达本应用），失败回落 `ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION`，再失败回落应用详情页。`saveToGalleryDetailed()` 末尾追加终极兜底：已获全文件权限时用直接文件流写 `Download/拾光室`（不可写则回落 `Download`），写完 `MediaScannerConnection.scanFile()` 通知系统刷新，并删除私有缓存副本。
+- **权限链路（`MainActivity.kt` / `GleamApp.kt` / `SettingsSheet.kt`）**：`MainActivity` 新增 `hasAllFilesPermission` 状态与 `onRequestAllFilesPermission` 回调，`onResume` 刷新（从系统开关页返回即生效）；`GleamApp` 在未获授权时弹一次 `AlertDialog`（「去开启」/「稍后再说」，仅当次会话提示一次），导出失败提示栏的「去授权」也改为按缺少的权限类型分流；`SettingsSheet` 把权限区拆成「相册媒体权限」与「所有文件访问权限」两行，各自显示状态与入口。
+- **版本**：仍为 `versionName "2.0.1"`，`versionCode 214`（覆盖安装判为升级）。
+
 ## 本机构建方法
 
 1. 将本包 `src/android/` 和 `src/rust-android-ffi/` 覆盖到你本机对应目录。
