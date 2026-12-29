@@ -1340,22 +1340,17 @@ fun GleamApp(
                         val keep = buildSet {
                             selectedPhoto?.absolutePath?.let { add(it) }
                             collagePhotos.forEach { it?.absolutePath?.let { p -> add(p) } }
-                            runCatching {
-                                val pf = File(MediaBridge.projectsDir(context), "latest.gsc.json")
-                                if (pf.exists()) {
-                                    val arr = JSONObject(pf.readText()).optJSONArray("paths")
-                                    if (arr != null) {
-                                        for (i in 0 until arr.length()) {
-                                            arr.optString(i, "").takeIf { it.isNotBlank() }?.let { add(it) }
-                                        }
-                                    }
-                                }
-                            }
+                            addAll(MediaBridge.projectReferencedPaths(context))
                         }
                         val freed = withContext(Dispatchers.IO) { MediaBridge.clearCache(context, keep) }
                         cacheBytes = withContext(Dispatchers.IO) { MediaBridge.cacheSizeBytes(context) }
                         showSettings = false
-                        snackbar.showSnackbar("已清理缓存 ${String.format("%.1f MB", freed / (1024.0 * 1024.0))}")
+                        val msg = if (freed > 0L) {
+                            "已清理缓存 ${MediaBridge.formatBytes(freed)}"
+                        } else {
+                            "当前缓存均在编辑或工程使用中，已保留"
+                        }
+                        snackbar.showSnackbar(msg)
                     }
                 },
                 onPickRestorePhotos = onPickRestorePhotos,

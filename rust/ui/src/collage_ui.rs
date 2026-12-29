@@ -2830,7 +2830,7 @@ impl App {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis())
             .unwrap_or(0);
-        let tmp = std::env::temp_dir().join(format!("yk_col_dev_{}.png", ts));
+        let tmp = crate::util::cache_dir().join(format!("yk_col_dev_{}.png", ts));
         if out_img.save(&tmp).is_ok() {
             let mut list = self.develop.files.clone();
             list.push(tmp);
@@ -2872,7 +2872,7 @@ impl App {
             target,
             &|name| font_map.get(&name.map(|s| s.to_string())).cloned(),
         );
-        let tmp = std::env::temp_dir().join("gleam_collage_to_frame.png");
+        let tmp = crate::util::cache_dir().join("gleam_collage_to_frame.png");
         if out_img.save(&tmp).is_ok() {
             if let Some(pos) = self.files.iter().position(|p| p == &tmp) {
                 self.file_idx = pos;

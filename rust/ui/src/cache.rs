@@ -196,7 +196,7 @@ impl App {
             if let Ok(mut f) = std::fs::OpenOptions::new()
                 .create(true)
                 .append(true)
-                .open(std::env::temp_dir().join("gleam_perf.txt"))
+                .open(cache_dir().join("gleam_perf.txt"))
             {
                 use std::io::Write as _;
                 let _ = writeln!(

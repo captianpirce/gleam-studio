@@ -448,6 +448,19 @@ mod tests {
         assert!(need || icc.is_some() || iccs.iter().any(|c| c.is_none()));
     }
 
+    fn assert_icc_eq(actual: Option<&[u8]>, expected: &[u8], msg: &str) {
+        let a = actual.unwrap_or_else(|| panic!("{msg}: expected Some ICC bytes, got None"));
+        assert_eq!(a.len(), expected.len(), "{msg}: ICC length mismatch");
+        // ICC profile header 第 24..36 字节为创建时间（秒级），跨秒构建会不同，比较时忽略
+        let mut na = a.to_vec();
+        let mut nb = expected.to_vec();
+        if na.len() >= 36 {
+            na[24..36].fill(0);
+            nb[24..36].fill(0);
+        }
+        assert_eq!(na, nb, "{msg}");
+    }
+
     #[test]
     fn mixed_gamut_collage_unifies_and_converts_all_three() {
         let srgb = builtin_icc_bytes(OutputColorSpace::Srgb).unwrap();
@@ -455,7 +468,7 @@ mod tests {
         let iccs = vec![Some(srgb.clone()), Some(p3.clone()), None];
         let (need, goal_icc) = unify_collage_images(&iccs, OutputColorSpace::KeepOriginal);
         assert!(need, "混色域拼图必须触发逐张色域统一");
-        assert_eq!(goal_icc.as_deref(), Some(p3.as_slice()), "默认应统一到 Display P3");
+        assert_icc_eq(goal_icc.as_deref(), &p3, "默认应统一到 Display P3");
 
         let px = RgbImage::from_pixel(4, 4, image::Rgb([220, 50, 40]));
         let (c_srgb, o1) = convert_rgb8(&px, Some(&srgb), OutputColorSpace::DisplayP3);
@@ -465,8 +478,8 @@ mod tests {
         assert_eq!(c_srgb.as_raw(), c_none.as_raw());
         // 原图已是 Display P3 时直通不改动像素
         assert_eq!(c_p3.as_raw(), px.as_raw());
-        assert_eq!(o1.as_deref(), Some(p3.as_slice()));
-        assert_eq!(o2.as_deref(), Some(p3.as_slice()));
-        assert_eq!(o3.as_deref(), Some(p3.as_slice()));
+        assert_icc_eq(o1.as_deref(), &p3, "sRGB -> P3 输出 ICC 应为 Display P3");
+        assert_icc_eq(o2.as_deref(), &p3, "P3 -> P3 输出 ICC 应为 Display P3");
+        assert_icc_eq(o3.as_deref(), &p3, "None -> P3 输出 ICC 应为 Display P3");
     }
 }

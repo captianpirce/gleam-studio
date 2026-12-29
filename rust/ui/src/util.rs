@@ -167,14 +167,14 @@ pub fn build_font_list() -> Vec<FontOpt> {
         }
         out.push(FontOpt { name, reg, bold });
     }
-    // 自检开关：把扫描结果写到临时文件，便于无人值守验证
+    // 自检开关：把扫描结果写到缓存文件，便于无人值守验证
     if std::env::var("YK_FONTDUMP").is_ok() {
         let txt: String = out
             .iter()
             .map(|f| format!("{}\treg={}\tbold={}", f.name, f.reg, f.bold))
             .collect::<Vec<_>>()
             .join("\n");
-        let _ = std::fs::write(std::env::temp_dir().join("gleam_fonts.txt"), txt);
+        let _ = std::fs::write(cache_dir().join("gleam_fonts.txt"), txt);
     }
     out
 }
@@ -555,4 +555,221 @@ pub fn draw_thumb_contain(painter: &egui::Painter, tex: &egui::TextureHandle, bo
         egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
         egui::Color32::WHITE,
     );
+}
+
+fn resolve_cache_dir() -> &'static (PathBuf, bool) {
+    static CACHE: std::sync::OnceLock<(PathBuf, bool)> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| {
+        let base_dir = gleam_core::render::data_dir();
+        let probe = base_dir.join(".gs_cache_probe");
+        let writable = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&probe)
+            .is_ok();
+        let _ = std::fs::remove_file(&probe);
+        if writable {
+            return (base_dir.join("cache"), true);
+        }
+        let fallback = std::env::var_os("LOCALAPPDATA")
+            .or_else(|| std::env::var_os("APPDATA"))
+            .or_else(|| std::env::var_os("HOME"))
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join("GleamStudio")
+            .join("cache");
+        (fallback, false)
+    })
+}
+
+/// 返回便携磁盘缓存目录路径（不主动创建空目录，适合界面展示与统计）。
+pub fn cache_dir_path() -> PathBuf {
+    resolve_cache_dir().0.clone()
+}
+
+/// 便携磁盘缓存目录（按需创建）：优先 exe 同级 `cache/`；若所在目录只读，自动降级到 `%LOCALAPPDATA%\GleamStudio\cache`。
+pub fn cache_dir() -> PathBuf {
+    let dir = cache_dir_path();
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+/// 当前缓存目录是否落在软件同级便携目录中。
+pub fn cache_dir_is_portable() -> bool {
+    resolve_cache_dir().1
+}
+
+/// 识别旧版本写入系统 `%TEMP%` 根目录的拾光室临时/调试文件。
+fn is_legacy_temp_cache_name(name: &str) -> bool {
+    (name.starts_with("yk_dev_") && name.ends_with(".jpg"))
+        || (name.starts_with("yk_dev_col_") && name.ends_with(".jpg"))
+        || (name.starts_with("yk_col_dev_") && name.ends_with(".png"))
+        || (name.starts_with("yk_frame_col_") && name.ends_with(".jpg"))
+        || name == "gleam_collage_to_frame.png"
+        || name == "gleam_perf.txt"
+        || name == "gleam_fonts.txt"
+}
+
+fn dir_size_bytes(dir: &std::path::Path) -> u64 {
+    let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
+    let mut total = 0u64;
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if let Ok(meta) = entry.metadata() {
+            if meta.is_dir() {
+                total = total.saturating_add(dir_size_bytes(&p));
+            } else if meta.is_file() {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
+}
+
+fn paths_same_dir(a: &std::path::Path, b: &std::path::Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(ca), Ok(cb)) => ca == cb,
+        _ => a == b,
+    }
+}
+
+/// 统计当前磁盘缓存总字节数（包含便携 `cache/` 目录与旧版 `%TEMP%` 历史残留）。
+pub fn cache_size_bytes() -> u64 {
+    let cdir = cache_dir_path();
+    let mut total = if cdir.exists() { dir_size_bytes(&cdir) } else { 0 };
+    let tdir = std::env::temp_dir();
+    if !paths_same_dir(&cdir, &tdir) {
+        if let Ok(rd) = std::fs::read_dir(&tdir) {
+            for entry in rd.flatten() {
+                let p = entry.path();
+                if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
+                    if is_legacy_temp_cache_name(name) {
+                        if let Ok(meta) = entry.metadata() {
+                            if meta.is_file() {
+                                total = total.saturating_add(meta.len());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    total
+}
+
+fn is_kept_path(p: &std::path::Path, keep_raw: &std::collections::HashSet<PathBuf>, keep_canon: &std::collections::HashSet<PathBuf>) -> bool {
+    if keep_raw.contains(p) {
+        return true;
+    }
+    if let Ok(cp) = std::fs::canonicalize(p) {
+        if keep_canon.contains(&cp) {
+            return true;
+        }
+    }
+    false
+}
+
+fn clean_dir_recursive(
+    dir: &std::path::Path,
+    remove_self: bool,
+    keep_raw: &std::collections::HashSet<PathBuf>,
+    keep_canon: &std::collections::HashSet<PathBuf>,
+) -> (u64, usize) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return (0, 0) };
+    let mut freed = 0u64;
+    let mut deleted = 0usize;
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            let (f, d) = clean_dir_recursive(&p, true, keep_raw, keep_canon);
+            freed = freed.saturating_add(f);
+            deleted += d;
+        } else if p.is_file() && !is_kept_path(&p, keep_raw, keep_canon) {
+            let len = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            if std::fs::remove_file(&p).is_ok() {
+                freed = freed.saturating_add(len);
+                deleted += 1;
+            }
+        }
+    }
+    if remove_self {
+        let _ = std::fs::remove_dir(dir);
+    }
+    (freed, deleted)
+}
+
+/// 清理磁盘缓存与旧版 `%TEMP%` 历史残留，保留 `keep_paths` 中正在编辑的文件。返回 `(释放字节数, 删除文件数)`。
+pub fn clear_disk_cache(keep_paths: &std::collections::HashSet<PathBuf>) -> (u64, usize) {
+    let mut keep_canon = std::collections::HashSet::with_capacity(keep_paths.len());
+    for kp in keep_paths {
+        if let Ok(cp) = std::fs::canonicalize(kp) {
+            keep_canon.insert(cp);
+        }
+    }
+    let cdir = cache_dir_path();
+    let (mut freed, mut deleted) = if cdir.exists() {
+        clean_dir_recursive(&cdir, false, keep_paths, &keep_canon)
+    } else {
+        (0, 0)
+    };
+
+    let tdir = std::env::temp_dir();
+    if !paths_same_dir(&cdir, &tdir) {
+        if let Ok(rd) = std::fs::read_dir(&tdir) {
+            for entry in rd.flatten() {
+                let p = entry.path();
+                if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
+                    if is_legacy_temp_cache_name(name) && p.is_file() && !is_kept_path(&p, keep_paths, &keep_canon) {
+                        let len = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                        if std::fs::remove_file(&p).is_ok() {
+                            freed = freed.saturating_add(len);
+                            deleted += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (freed, deleted)
+}
+
+/// 将字节数格式化为易读字符串。
+pub fn format_bytes(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else if bytes >= 1024 {
+        format!("{:.0} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{} B", bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_bytes_units() {
+        assert_eq!(format_bytes(0), "0 B");
+        assert_eq!(format_bytes(512), "512 B");
+        assert_eq!(format_bytes(1024), "1 KB");
+        assert_eq!(format_bytes(1536), "2 KB");
+        assert_eq!(format_bytes(1024 * 1024), "1.0 MB");
+        assert_eq!(format_bytes(3 * 1024 * 1024 + 512 * 1024), "3.5 MB");
+    }
+
+    #[test]
+    fn legacy_temp_cache_name_matching() {
+        assert!(is_legacy_temp_cache_name("yk_dev_photo_deadbeef.jpg"));
+        assert!(is_legacy_temp_cache_name("yk_dev_col_photo_12345678.jpg"));
+        assert!(is_legacy_temp_cache_name("yk_col_dev_1700000000.png"));
+        assert!(is_legacy_temp_cache_name("yk_frame_col_1700000000.jpg"));
+        assert!(is_legacy_temp_cache_name("gleam_collage_to_frame.png"));
+        assert!(is_legacy_temp_cache_name("gleam_perf.txt"));
+        assert!(is_legacy_temp_cache_name("gleam_fonts.txt"));
+        assert!(!is_legacy_temp_cache_name("settings.json"));
+        assert!(!is_legacy_temp_cache_name("photo.jpg"));
+        assert!(!is_legacy_temp_cache_name("yk_dev_other.png"));
+    }
 }

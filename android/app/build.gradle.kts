@@ -44,8 +44,8 @@ android {
         applicationId = "com.gleamstudio.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 214
-        versionName = "2.0.1"
+        versionCode = 215
+        versionName = "2.0.2"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

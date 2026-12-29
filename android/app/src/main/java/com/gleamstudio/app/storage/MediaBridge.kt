@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import org.json.JSONObject
 import java.io.File
 
 object MediaBridge {
@@ -98,17 +99,50 @@ object MediaBridge {
         rotated
     }.getOrNull()
 
-    /** 统计临时导入与导出缓存总字节数（不计入 filesDir 持久化贴纸/配方/工程） */
+    private fun isTempCacheRootFile(file: File): Boolean =
+        file.isFile && (
+            file.name.startsWith("export_") ||
+                file.name.startsWith("restore_") ||
+                file.name.endsWith(".jpg", ignoreCase = true) ||
+                file.name.endsWith(".png", ignoreCase = true) ||
+                file.name.endsWith(".webp", ignoreCase = true)
+            )
+
+    /** 读取拼图工程 `latest.gsc.json` 引用的照片路径，避免清理缓存时误删工程素材 */
+    fun projectReferencedPaths(context: Context): Set<String> {
+        val paths = mutableSetOf<String>()
+        runCatching {
+            val pf = File(projectsDir(context), "latest.gsc.json")
+            if (pf.exists()) {
+                val arr = JSONObject(pf.readText()).optJSONArray("paths")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        arr.optString(i, "").takeIf { it.isNotBlank() }?.let { paths.add(it) }
+                    }
+                }
+            }
+        }
+        return paths
+    }
+
+    /** 将字节数格式化为易读字符串 */
+    fun formatBytes(bytes: Long): String = when {
+        bytes >= 1024L * 1024L -> String.format("%.1f MB", bytes / (1024.0 * 1024.0))
+        bytes >= 1024L -> String.format("%.0f KB", bytes / 1024.0)
+        else -> "$bytes B"
+    }
+
+    /** 统计临时导入、导出与还原缓存总字节数（不计入 filesDir 持久化贴纸/配方/工程） */
     fun cacheSizeBytes(context: Context): Long {
         fun dirBytes(dir: File): Long {
             if (!dir.exists()) return 0L
             return dir.listFiles()?.sumOf { if (it.isDirectory) dirBytes(it) else it.length() } ?: 0L
         }
         val imports = dirBytes(File(context.cacheDir, "imports"))
-        val tempExports = context.cacheDir.listFiles()
-            ?.filter { it.isFile && (it.name.startsWith("export_") || it.name.endsWith(".jpg") || it.name.endsWith(".png")) }
+        val tempRoot = context.cacheDir.listFiles()
+            ?.filter { isTempCacheRootFile(it) }
             ?.sumOf { it.length() } ?: 0L
-        return imports + tempExports
+        return imports + tempRoot
     }
 
     /** 一键清理临时缓存（绝不删除 filesDir 贴纸/配方/工程，且保留当前正在编辑与工程引用的照片） */
@@ -126,7 +160,7 @@ object MediaBridge {
         }
         cleanDir(File(context.cacheDir, "imports"))
         context.cacheDir.listFiles()?.forEach { f ->
-            if (f.isFile && f.name.startsWith("export_") && f.absolutePath !in keepPaths) {
+            if (isTempCacheRootFile(f) && f.absolutePath !in keepPaths) {
                 val len = f.length()
                 if (f.delete()) freed += len
             }

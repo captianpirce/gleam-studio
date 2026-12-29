@@ -1530,7 +1530,7 @@ impl App {
         for b in path.to_string_lossy().as_bytes() {
             h = (h ^ (*b as u32)).wrapping_mul(16777619);
         }
-        let tmp = std::env::temp_dir().join(format!("yk_dev_{}_{:08x}.jpg", stem, h));
+        let tmp = crate::util::cache_dir().join(format!("yk_dev_{}_{:08x}.jpg", stem, h));
         let mut buf = Vec::new();
         let ok = {
             use image::codecs::jpeg::JpegEncoder;
@@ -1588,7 +1588,7 @@ impl App {
         for b in path.to_string_lossy().as_bytes() {
             h = (h ^ (*b as u32)).wrapping_mul(16777619);
         }
-        let tmp = std::env::temp_dir().join(format!("yk_dev_col_{}_{:08x}.jpg", stem, h));
+        let tmp = crate::util::cache_dir().join(format!("yk_dev_col_{}_{:08x}.jpg", stem, h));
         let mut buf = Vec::new();
         {
             use image::codecs::jpeg::JpegEncoder;

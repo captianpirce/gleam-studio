@@ -107,6 +107,9 @@ struct Settings {
     collage_drag_preview: u32,
     #[serde(default)]
     show_perf_overlay: bool,
+    /// 退出软件时自动清理磁盘缓存
+    #[serde(default)]
+    clear_cache_on_exit: bool,
     /// 自定义快捷键配置
     #[serde(default)]
     shortcuts: ShortcutsConfig,
@@ -165,6 +168,7 @@ impl Default for Settings {
             preview_max_side: def_preview_max(),
             collage_drag_preview: def_drag_preview(),
             show_perf_overlay: false,
+            clear_cache_on_exit: false,
             shortcuts: ShortcutsConfig::default(),
         }
     }
@@ -397,6 +401,9 @@ struct App {
     preview_max_side: u32,
     collage_drag_preview: u32,
     show_perf_overlay: bool,
+    clear_cache_on_exit: bool,
+    cached_disk_bytes: u64,
+    cache_bytes_refreshed: std::time::Instant,
     last_export_dir: Option<PathBuf>,
     last_export_errors: String,
 }
@@ -574,6 +581,9 @@ impl App {
             preview_max_side: st.preview_max_side.clamp(720, 2560),
             collage_drag_preview: st.collage_drag_preview.clamp(480, 1200),
             show_perf_overlay: st.show_perf_overlay,
+            clear_cache_on_exit: st.clear_cache_on_exit,
+            cached_disk_bytes: 0,
+            cache_bytes_refreshed: std::time::Instant::now() - std::time::Duration::from_secs(10),
             last_export_dir: None,
             last_export_errors: String::new(),
         };
@@ -593,6 +603,9 @@ impl App {
             for i in 0..n {
                 app.collage.put_in_empty(i);
             }
+        }
+        if app.clear_cache_on_exit {
+            let _ = clear_disk_cache(&app.active_cache_paths());
         }
         app
     }
@@ -638,11 +651,35 @@ impl App {
     }
 
 
+    fn active_cache_paths(&self) -> std::collections::HashSet<PathBuf> {
+        let mut keep = std::collections::HashSet::with_capacity(
+            self.files.len() + self.collage.files.len() + self.develop.files.len(),
+        );
+        for p in &self.files {
+            keep.insert(p.clone());
+        }
+        for p in &self.collage.files {
+            keep.insert(p.clone());
+        }
+        for p in &self.develop.files {
+            keep.insert(p.clone());
+        }
+        keep
+    }
+
+    fn refresh_cache_size(&mut self) {
+        self.cached_disk_bytes = cache_size_bytes();
+        self.cache_bytes_refreshed = std::time::Instant::now();
+    }
+
     /// 全局设置弹窗（顶栏齿轮入口：常规与导出 / 快捷键自定义）
     fn ui_settings_dialog(&mut self, ctx: &egui::Context, p: Pal) {
         if !self.dlg_settings {
             self.recording_shortcut = None;
             return;
+        }
+        if self.cache_bytes_refreshed.elapsed().as_secs() >= 2 {
+            self.refresh_cache_size();
         }
         // 正在录制快捷键时：Esc 仅取消录制，其他任意按键写入绑定
         if let Some(target_act) = self.recording_shortcut {
@@ -930,6 +967,108 @@ impl App {
                             }
                         });
 
+                        ui.add_space(8.0);
+
+                        // 3b) 缓存管理（便携 cache 目录 + 手动清理 + 退出自动清理）
+                        group(ui, p, "缓存管理", |ui| {
+                            let cdir = cache_dir_path();
+                            let cdir_str = cdir.to_string_lossy().to_string();
+                            let portable = cache_dir_is_portable();
+                            let dir_tip = if portable {
+                                format!("{}\n随软件同级目录存放，便于绿色迁移", cdir_str)
+                            } else {
+                                format!("{}\n软件所在目录只读，已自动回落到用户本地目录", cdir_str)
+                            };
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new("缓存目录").size(10.0).color(p.dim));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if self.cached_disk_bytes > 0 {
+                                        ui.label(
+                                            egui::RichText::new(format!(
+                                                "已占用 {}",
+                                                format_bytes(self.cached_disk_bytes)
+                                            ))
+                                            .size(9.5)
+                                            .strong()
+                                            .color(p.txt),
+                                        );
+                                    } else {
+                                        ui.label(
+                                            egui::RichText::new("当前无缓存")
+                                                .size(9.5)
+                                                .color(p.mute),
+                                        );
+                                    }
+                                });
+                            });
+                            ui.add_space(4.0);
+                            egui::Frame::NONE
+                                .fill(p.card)
+                                .stroke(egui::Stroke::new(1.0_f32, p.line))
+                                .corner_radius(6.0)
+                                .inner_margin(egui::Margin::symmetric(10, 6))
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(&cdir_str).size(9.5).color(p.dim),
+                                        )
+                                        .truncate(),
+                                    )
+                                    .on_hover_text(dir_tip);
+                                });
+                            ui.add_space(6.0);
+                            ui.horizontal(|ui| {
+                                let has_cache = self.cached_disk_bytes > 0;
+                                let clear_resp = ui
+                                    .add_enabled_ui(has_cache, |ui| {
+                                        chip_btn(ui, p, "清理缓存", has_cache, 10.0, egui::vec2(84.0, 24.0))
+                                    })
+                                    .inner
+                                    .on_hover_text("清理临时缓存，自动保留当前正在编辑的照片")
+                                    .on_disabled_hover_text("当前没有可清理的缓存");
+                                if clear_resp.clicked() {
+                                    let keep = self.active_cache_paths();
+                                    let (freed, cnt) = clear_disk_cache(&keep);
+                                    self.refresh_cache_size();
+                                    if cnt > 0 {
+                                        self.show_toast(format!(
+                                            "已清理 {} 个缓存文件，释放 {}",
+                                            cnt,
+                                            format_bytes(freed)
+                                        ));
+                                    } else {
+                                        self.show_toast("当前缓存均正在编辑使用中，已为您保留");
+                                    }
+                                }
+                                if chip_btn(ui, p, "打开目录", false, 10.0, egui::vec2(72.0, 24.0))
+                                    .clicked()
+                                {
+                                    let dir = cache_dir();
+                                    let _ = std::process::Command::new("explorer").arg(&dir).spawn();
+                                }
+                            });
+                            ui.add_space(6.0);
+                            if ui
+                                .checkbox(
+                                    &mut self.clear_cache_on_exit,
+                                    egui::RichText::new("退出时自动清理缓存")
+                                        .size(10.5)
+                                        .color(p.txt),
+                                )
+                                .changed()
+                            {
+                                self.settings_dirty = true;
+                            }
+                            ui.label(
+                                egui::RichText::new(
+                                    "关闭软件时自动清空跨工作台临时图与调试缓存，不影响照片原图与导出成品",
+                                )
+                                .size(9.0)
+                                .color(p.mute),
+                            );
+                        });
+
                         // 4) 最近一次导出结果（含失败详情与打开目录）
                         if self.last_export_dir.is_some() || !self.last_export_errors.is_empty() {
                             ui.add_space(8.0);
@@ -1066,7 +1205,7 @@ impl App {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis())
             .unwrap_or(0);
-        let tmp = std::env::temp_dir().join(format!("yk_frame_col_{}.jpg", ts));
+        let tmp = cache_dir().join(format!("yk_frame_col_{}.jpg", ts));
         let mut buf = Vec::new();
         {
             use image::codecs::jpeg::JpegEncoder;
@@ -1216,6 +1355,7 @@ impl App {
             preview_max_side: self.preview_max_side,
             collage_drag_preview: self.collage_drag_preview,
             show_perf_overlay: self.show_perf_overlay,
+            clear_cache_on_exit: self.clear_cache_on_exit,
             shortcuts: self.shortcuts.clone(),
         };
         if let Ok(text) = serde_json::to_string_pretty(&st) {
@@ -2050,6 +2190,17 @@ impl eframe::App for App {
         self.ui_perf_overlay(ctx, p);
         self.ui_settings_dialog(ctx, p);
         self.ui_toast(ctx, p);
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if self.settings_dirty {
+            self.save_settings();
+            self.settings_dirty = false;
+        }
+        if self.clear_cache_on_exit {
+            let _ = clear_disk_cache(&std::collections::HashSet::new());
+            let _ = std::fs::remove_dir(cache_dir_path());
+        }
     }
 }
 

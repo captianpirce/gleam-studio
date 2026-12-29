@@ -17,6 +17,7 @@ __pycache__/
 
 
 # ---- 本地状态与个人数据 ----
+cache/
 settings.json
 user_templates.json
 custom_templates.json

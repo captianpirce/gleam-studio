@@ -1,0 +1,207 @@
+name: Build APK & EXE
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows:
+    name: Windows EXE
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: Detect windres for icon embedding
+        shell: pwsh
+        run: |
+          if (Test-Path "C:\msys64\mingw64\bin\windres.exe") {
+            "WINDRES=C:\msys64\mingw64\bin\windres.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            Write-Host "Using windres: C:\msys64\mingw64\bin\windres.exe"
+          } else {
+            Write-Host "windres not found at C:\msys64\mingw64\bin\windres.exe, continuing with default icon"
+          }
+
+      - name: Run Rust unit tests
+        working-directory: rust
+        run: cargo test --workspace
+
+      - name: Build release binaries
+        working-directory: rust
+        run: cargo build --release --workspace
+
+      - name: Package portable Windows archive
+        id: pkg
+        shell: pwsh
+        run: |
+          $toml = Get-Content "rust\ui\Cargo.toml" -Raw
+          if ($toml -match '(?m)^version\s*=\s*"([^"]+)"') {
+            $ver = $Matches[1]
+          } else {
+            throw "Failed to parse version from rust/ui/Cargo.toml"
+          }
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+          $pkgName = "GleamStudio-v$ver-win64"
+          $stage = Join-Path "dist" $pkgName
+          $uploadDir = "dist\upload"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          New-Item -ItemType Directory -Force -Path $uploadDir | Out-Null
+
+          $exeSrc = "rust\target\release\gleam-ui.exe"
+          if (-not (Test-Path $exeSrc)) { throw "Missing $exeSrc" }
+          Copy-Item $exeSrc (Join-Path $stage "拾光室.exe") -Force
+          Copy-Item $exeSrc (Join-Path $uploadDir "拾光室.exe") -Force
+
+          if (Test-Path "stickers") {
+            Copy-Item "stickers" (Join-Path $stage "stickers") -Recurse -Force
+          }
+
+          $zipPath = Join-Path $uploadDir "$pkgName.zip"
+          Compress-Archive -Path "$stage\*" -DestinationPath $zipPath -Force
+          Get-ChildItem $uploadDir | Format-Table Name, Length
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GleamStudio-Windows-v${{ steps.pkg.outputs.version }}
+          path: dist/upload/*
+          if-no-files-found: error
+
+  build-android:
+    name: Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Rust toolchain (arm64-v8a)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@cargo-ndk
+
+      - name: Cache Rust Android FFI build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/android-ffi
+
+      - name: Resolve Android NDK
+        shell: bash
+        run: |
+          NDK_DIR=""
+          if [ -n "${ANDROID_NDK_LATEST_HOME:-}" ] && [ -d "$ANDROID_NDK_LATEST_HOME" ]; then
+            NDK_DIR="$ANDROID_NDK_LATEST_HOME"
+          elif [ -n "${ANDROID_NDK_HOME:-}" ] && [ -d "$ANDROID_NDK_HOME" ]; then
+            NDK_DIR="$ANDROID_NDK_HOME"
+          elif [ -n "${ANDROID_HOME:-}" ] && [ -d "$ANDROID_HOME/ndk" ]; then
+            LATEST="$(ls -1 "$ANDROID_HOME/ndk" | sort -V | tail -n 1 || true)"
+            if [ -n "$LATEST" ] && [ -d "$ANDROID_HOME/ndk/$LATEST" ]; then
+              NDK_DIR="$ANDROID_HOME/ndk/$LATEST"
+            fi
+          fi
+          if [ -z "$NDK_DIR" ]; then
+            echo "Installing ndk;27.2.12479018 via sdkmanager..."
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" >/dev/null
+            NDK_DIR="$ANDROID_HOME/ndk/27.2.12479018"
+          fi
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "Using NDK: $NDK_DIR"
+
+      - name: Sync logo and sticker assets
+        shell: bash
+        run: |
+          mkdir -p android/app/src/main/assets/logo_png
+          mkdir -p android/app/src/main/assets/stickers
+          cp -f assets/logo_png/* android/app/src/main/assets/logo_png/
+          if [ -d stickers ]; then
+            cp -f stickers/* android/app/src/main/assets/stickers/
+          fi
+          echo "logo_png count: $(find android/app/src/main/assets/logo_png -type f | wc -l)"
+          echo "stickers count: $(find android/app/src/main/assets/stickers -type f | wc -l)"
+
+      - name: Build Rust JNI library (arm64-v8a)
+        working-directory: rust/android-ffi
+        run: |
+          cargo ndk -t arm64-v8a -o ../../android/app/src/main/jniLibs build --release
+          ls -lh ../../android/app/src/main/jniLibs/arm64-v8a/libgleam_android.so
+
+      - name: Decode optional release signing keystore
+        env:
+          GLEAM_STORE_BASE64: ${{ secrets.GLEAM_STORE_BASE64 }}
+          GLEAM_STORE_PASSWORD: ${{ secrets.GLEAM_STORE_PASSWORD }}
+          GLEAM_KEY_ALIAS: ${{ secrets.GLEAM_KEY_ALIAS }}
+          GLEAM_KEY_PASSWORD: ${{ secrets.GLEAM_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          if [ -n "$GLEAM_STORE_BASE64" ] && [ -n "$GLEAM_STORE_PASSWORD" ] && [ -n "$GLEAM_KEY_ALIAS" ] && [ -n "$GLEAM_KEY_PASSWORD" ]; then
+            KS_PATH="$RUNNER_TEMP/gleam-release.jks"
+            printf '%s' "$GLEAM_STORE_BASE64" | base64 -d > "$KS_PATH"
+            echo "GLEAM_STORE_FILE=$KS_PATH" >> "$GITHUB_ENV"
+            echo "Release signing configured from GitHub Secrets."
+          else
+            echo "No release signing secrets configured; Gradle will fall back to unified debug keystore."
+          fi
+
+      - name: Assemble release APK
+        working-directory: android
+        env:
+          GLEAM_STORE_PASSWORD: ${{ secrets.GLEAM_STORE_PASSWORD }}
+          GLEAM_KEY_ALIAS: ${{ secrets.GLEAM_KEY_ALIAS }}
+          GLEAM_KEY_PASSWORD: ${{ secrets.GLEAM_KEY_PASSWORD }}
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:assembleRelease --no-daemon
+
+      - name: Rename APK artifact
+        id: pkg
+        shell: bash
+        run: |
+          VER="$(grep -E '^\s*versionName\s*=' android/app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')"
+          if [ -z "$VER" ]; then
+            echo "Failed to parse versionName from android/app/build.gradle.kts" >&2
+            exit 1
+          fi
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          APK_SRC="android/app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK_SRC" ]; then
+            echo "Missing $APK_SRC" >&2
+            exit 1
+          fi
+          mkdir -p dist/android
+          cp -f "$APK_SRC" "dist/android/GleamStudio-v${VER}-arm64.apk"
+          ls -lh dist/android/
+
+      - name: Upload Android artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GleamStudio-Android-v${{ steps.pkg.outputs.version }}
+          path: dist/android/*.apk
+          if-no-files-found: error

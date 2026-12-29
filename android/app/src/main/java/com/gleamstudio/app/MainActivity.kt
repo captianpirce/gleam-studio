@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.lifecycleScope
 import com.gleamstudio.app.engine.GleamEngine
+import com.gleamstudio.app.storage.GleamPrefs
 import com.gleamstudio.app.storage.MediaBridge
 import com.gleamstudio.app.ui.GleamApp
 import kotlinx.coroutines.Dispatchers
@@ -129,6 +130,14 @@ class MainActivity : ComponentActivity() {
         val logoDir = MediaBridge.ensureAssetsExtracted(this)
         GleamEngine.init(logoDir.absolutePath)
 
+        // 冷启动兜底：若已开启「退出时自动清理缓存」，补清上次被系统强杀或划掉多任务未走 onDestroy 的残留缓存
+        if (savedInstanceState == null && GleamPrefs.load(this).clearCacheOnExit) {
+            val appCtx = applicationContext
+            Thread {
+                MediaBridge.clearCache(appCtx, MediaBridge.projectReferencedPaths(appCtx))
+            }.start()
+        }
+
         // 首次进入主动检查并请求相册与文件权限，避免读写 RAW 与保存图片时被系统拦截
         hasStoragePermission.value = MediaBridge.hasMediaPermission(this)
         hasAllFilesPermission.value = MediaBridge.hasAllFilesPermission()
@@ -209,6 +218,17 @@ class MainActivity : ComponentActivity() {
         super.onTrimMemory(level)
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
             GleamEngine.releaseDevelopCache()
+        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        // 仅在真正退出应用时按开关清理缓存，避免系统相册选图（onStop）或旋转屏幕误删当前素材
+        if (isFinishing && !isChangingConfigurations && GleamPrefs.load(this).clearCacheOnExit) {
+            val appCtx = applicationContext
+            Thread {
+                MediaBridge.clearCache(appCtx, MediaBridge.projectReferencedPaths(appCtx))
+            }.start()
         }
     }
 }

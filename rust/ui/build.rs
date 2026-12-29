@@ -23,17 +23,30 @@ fn main() {
     let obj = out.join("app_icon.o");
 
     let windres = std::env::var("WINDRES").unwrap_or_else(|_| "windres".to_string());
-    let ok = match Command::new(&windres)
-        .current_dir(&out)
-        .arg("-i")
-        .arg(&rc)
-        .arg("-o")
-        .arg(&obj)
-        .status()
-    {
-        Ok(s) => s.success(),
-        Err(_) => false,
-    };
+    let is_x86_64 = std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64");
+    let mut ok = false;
+    if is_x86_64 {
+        ok = Command::new(&windres)
+            .current_dir(&out)
+            .args(["-F", "pe-x86-64", "-i"])
+            .arg(&rc)
+            .arg("-o")
+            .arg(&obj)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+    }
+    if !ok {
+        ok = Command::new(&windres)
+            .current_dir(&out)
+            .arg("-i")
+            .arg(&rc)
+            .arg("-o")
+            .arg(&obj)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+    }
 
     if ok && obj.exists() {
         println!("cargo:rustc-link-arg={}", obj.display());

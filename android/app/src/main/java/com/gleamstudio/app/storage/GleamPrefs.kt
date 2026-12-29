@@ -38,7 +38,8 @@ data class AppSettings(
     val exifMode: ExifMode = ExifMode.NO_GPS,
     val restoreMode: RestoreMode = RestoreMode.CROP,
     val previewQuality: PreviewQuality = PreviewQuality.SMOOTH,
-    val hapticsEnabled: Boolean = true
+    val hapticsEnabled: Boolean = true,
+    val clearCacheOnExit: Boolean = false
 )
 
 /**
@@ -67,7 +68,8 @@ object GleamPrefs {
             exifMode = exif,
             restoreMode = rm,
             previewQuality = prev,
-            hapticsEnabled = sp.getBoolean("hapticsEnabled", true)
+            hapticsEnabled = sp.getBoolean("hapticsEnabled", true),
+            clearCacheOnExit = sp.getBoolean("clearCacheOnExit", false)
         )
     }
 
@@ -81,6 +83,7 @@ object GleamPrefs {
             .putString("restoreMode", s.restoreMode.name)
             .putString("previewQuality", s.previewQuality.name)
             .putBoolean("hapticsEnabled", s.hapticsEnabled)
+            .putBoolean("clearCacheOnExit", s.clearCacheOnExit)
             .apply()
     }
 }
