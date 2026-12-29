@@ -110,6 +110,9 @@ struct Settings {
     /// 退出软件时自动清理磁盘缓存
     #[serde(default)]
     clear_cache_on_exit: bool,
+    /// 自定义缓存目录（空串 = 使用默认便携目录或系统回落目录）
+    #[serde(default)]
+    custom_cache_dir: String,
     /// 自定义快捷键配置
     #[serde(default)]
     shortcuts: ShortcutsConfig,
@@ -169,6 +172,7 @@ impl Default for Settings {
             collage_drag_preview: def_drag_preview(),
             show_perf_overlay: false,
             clear_cache_on_exit: false,
+            custom_cache_dir: String::new(),
             shortcuts: ShortcutsConfig::default(),
         }
     }
@@ -402,6 +406,7 @@ struct App {
     collage_drag_preview: u32,
     show_perf_overlay: bool,
     clear_cache_on_exit: bool,
+    custom_cache_dir: String,
     cached_disk_bytes: u64,
     cache_bytes_refreshed: std::time::Instant,
     last_export_dir: Option<PathBuf>,
@@ -412,6 +417,12 @@ struct App {
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let st = load_settings();
+        let trimmed_cache = st.custom_cache_dir.trim();
+        if trimmed_cache.is_empty() {
+            set_custom_cache_dir(None);
+        } else {
+            set_custom_cache_dir(Some(PathBuf::from(trimmed_cache)));
+        }
         let mut fonts = egui::FontDefinitions::default();
         if let Ok(data) = std::fs::read(r"C:\Windows\Fonts\msyh.ttc") {
             fonts.font_data.insert("cjk".into(), Arc::new(egui::FontData::from_owned(data)));
@@ -582,6 +593,7 @@ impl App {
             collage_drag_preview: st.collage_drag_preview.clamp(480, 1200),
             show_perf_overlay: st.show_perf_overlay,
             clear_cache_on_exit: st.clear_cache_on_exit,
+            custom_cache_dir: st.custom_cache_dir.trim().to_string(),
             cached_disk_bytes: 0,
             cache_bytes_refreshed: std::time::Instant::now() - std::time::Duration::from_secs(10),
             last_export_dir: None,
@@ -969,18 +981,37 @@ impl App {
 
                         ui.add_space(8.0);
 
-                        // 3b) 缓存管理（便携 cache 目录 + 手动清理 + 退出自动清理）
+                        // 3b) 缓存管理（默认便携 / 自定义 cache 目录 + 安全白名单清理 + 退出自动清理）
                         group(ui, p, "缓存管理", |ui| {
                             let cdir = cache_dir_path();
                             let cdir_str = cdir.to_string_lossy().to_string();
+                            let is_custom = is_using_custom_cache_dir();
                             let portable = cache_dir_is_portable();
-                            let dir_tip = if portable {
-                                format!("{}\n随软件同级目录存放，便于绿色迁移", cdir_str)
+                            let mode_badge = if is_custom {
+                                "自定义"
+                            } else if portable {
+                                "默认 · 软件同级"
                             } else {
-                                format!("{}\n软件所在目录只读，已自动回落到用户本地目录", cdir_str)
+                                "默认 · 本地回落"
                             };
+                            let mode_desc = if is_custom {
+                                "已启用自定义缓存目录（若目录失效将临时回退到默认目录）"
+                            } else if portable {
+                                "随软件同级目录存放，便于绿色迁移"
+                            } else {
+                                "软件所在目录只读，已自动回落到用户本地目录"
+                            };
+                            let dir_tip = format!(
+                                "{}\n{}\n仅统计和清理拾光室生成的临时缓存文件，不会影响目录内其他文件",
+                                cdir_str, mode_desc
+                            );
                             ui.horizontal(|ui| {
                                 ui.label(egui::RichText::new("缓存目录").size(10.0).color(p.dim));
+                                ui.label(
+                                    egui::RichText::new(mode_badge)
+                                        .size(9.0)
+                                        .color(if is_custom { ACCENT } else { p.mute }),
+                                );
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     if self.cached_disk_bytes > 0 {
                                         ui.label(
@@ -1019,13 +1050,53 @@ impl App {
                                 });
                             ui.add_space(6.0);
                             ui.horizontal(|ui| {
+                                if chip_btn(ui, p, "更改目录…", true, 10.0, egui::vec2(76.0, 24.0))
+                                    .on_hover_text("选择新的缓存存放目录（仅存放本软件生成的临时文件）")
+                                    .clicked()
+                                {
+                                    if let Some(d) = rfd::FileDialog::new()
+                                        .set_title("选择缓存目录")
+                                        .pick_folder()
+                                    {
+                                        match probe_dir_writable(&d) {
+                                            Ok(()) => {
+                                                self.custom_cache_dir =
+                                                    d.to_string_lossy().to_string();
+                                                set_custom_cache_dir(Some(d));
+                                                self.settings_dirty = true;
+                                                self.refresh_cache_size();
+                                                self.show_toast("已更新缓存目录");
+                                            }
+                                            Err(err) => {
+                                                self.show_toast(format!("缓存目录不可用：{}", err));
+                                            }
+                                        }
+                                    }
+                                }
+                                if !self.custom_cache_dir.trim().is_empty()
+                                    && chip_btn(ui, p, "恢复默认", false, 10.0, egui::vec2(68.0, 24.0))
+                                        .on_hover_text("恢复使用软件同级 cache 目录（只读时自动回落本地目录）")
+                                        .clicked()
+                                {
+                                    self.custom_cache_dir.clear();
+                                    set_custom_cache_dir(None);
+                                    self.settings_dirty = true;
+                                    self.refresh_cache_size();
+                                    self.show_toast("已恢复默认缓存目录");
+                                }
+                                if chip_btn(ui, p, "打开目录", false, 10.0, egui::vec2(68.0, 24.0))
+                                    .clicked()
+                                {
+                                    let dir = cache_dir();
+                                    let _ = std::process::Command::new("explorer").arg(&dir).spawn();
+                                }
                                 let has_cache = self.cached_disk_bytes > 0;
                                 let clear_resp = ui
                                     .add_enabled_ui(has_cache, |ui| {
-                                        chip_btn(ui, p, "清理缓存", has_cache, 10.0, egui::vec2(84.0, 24.0))
+                                        chip_btn(ui, p, "清理缓存", false, 10.0, egui::vec2(68.0, 24.0))
                                     })
                                     .inner
-                                    .on_hover_text("清理临时缓存，自动保留当前正在编辑的照片")
+                                    .on_hover_text("清理临时缓存，自动保留当前正在编辑的照片及目录内其他文件")
                                     .on_disabled_hover_text("当前没有可清理的缓存");
                                 if clear_resp.clicked() {
                                     let keep = self.active_cache_paths();
@@ -1040,12 +1111,6 @@ impl App {
                                     } else {
                                         self.show_toast("当前缓存均正在编辑使用中，已为您保留");
                                     }
-                                }
-                                if chip_btn(ui, p, "打开目录", false, 10.0, egui::vec2(72.0, 24.0))
-                                    .clicked()
-                                {
-                                    let dir = cache_dir();
-                                    let _ = std::process::Command::new("explorer").arg(&dir).spawn();
                                 }
                             });
                             ui.add_space(6.0);
@@ -1062,7 +1127,7 @@ impl App {
                             }
                             ui.label(
                                 egui::RichText::new(
-                                    "关闭软件时自动清空跨工作台临时图与调试缓存，不影响照片原图与导出成品",
+                                    "关闭软件时自动清理本软件生成的跨工作台临时图与调试缓存，不影响照片原图、导出成品及目录内其他文件",
                                 )
                                 .size(9.0)
                                 .color(p.mute),
@@ -1356,6 +1421,7 @@ impl App {
             collage_drag_preview: self.collage_drag_preview,
             show_perf_overlay: self.show_perf_overlay,
             clear_cache_on_exit: self.clear_cache_on_exit,
+            custom_cache_dir: self.custom_cache_dir.clone(),
             shortcuts: self.shortcuts.clone(),
         };
         if let Ok(text) = serde_json::to_string_pretty(&st) {
@@ -2199,7 +2265,9 @@ impl eframe::App for App {
         }
         if self.clear_cache_on_exit {
             let _ = clear_disk_cache(&std::collections::HashSet::new());
-            let _ = std::fs::remove_dir(cache_dir_path());
+            if !is_using_custom_cache_dir() {
+                let _ = std::fs::remove_dir(cache_dir_path());
+            }
         }
     }
 }
